@@ -1,27 +1,51 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { colors } from '../theme/colors';
+import { Detection } from '../models/Detection';
 
 interface ResultCardProps {
-  hasDetection: boolean;
+  detections: Detection[];
+  inferenceTime: number;
+  hasAttempted: boolean;
 }
 
-export const ResultCard: React.FC<ResultCardProps> = ({ hasDetection }) => {
+export const ResultCard: React.FC<ResultCardProps> = ({ detections, inferenceTime, hasAttempted }) => {
+  if (!hasAttempted) {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.title}>Detection Result</Text>
+        <Text style={styles.noDetectionText}>No detection performed</Text>
+      </View>
+    );
+  }
+
+  // Group detections by class to calculate average confidence or just list them
+  // For simplicity and matching requirements, we list top unique detected diseases.
+  const uniqueClasses = Array.from(new Set(detections.map(d => d.className)));
+
   return (
     <View style={styles.card}>
       <Text style={styles.title}>Detection Result</Text>
       
-      {!hasDetection ? (
-        <Text style={styles.noDetectionText}>No detection performed</Text>
-      ) : (
-        <View style={styles.resultsContainer}>
-          <ResultRow label="Disease" value="--" />
-          <ResultRow label="Confidence" value="--" />
-          <ResultRow label="Inference Time" value="--" />
-          <ResultRow label="Severity" value="--" />
-          <ResultRow label="Dosage" value="--" />
-        </View>
-      )}
+      <View style={styles.resultsContainer}>
+        {/* Dynamic Detected Diseases List */}
+        <Text style={styles.sectionHeader}>Detected Diseases</Text>
+        {uniqueClasses.length > 0 ? (
+          uniqueClasses.map((className, idx) => {
+            // Find highest confidence for this class
+            const bestConf = Math.max(...detections.filter(d => d.className === className).map(d => d.confidence));
+            return <ResultRow key={idx} label={className} value={`${(bestConf * 100).toFixed(1)}%`} />;
+          })
+        ) : (
+          <ResultRow label="Healthy / No Disease" value="N/A" />
+        )}
+        
+        <View style={styles.divider} />
+        
+        {/* Static Metrics */}
+        <ResultRow label="Inference Time" value={`${inferenceTime} ms`} />
+        <ResultRow label="Total Detections" value={`${detections.length}`} />
+      </View>
     </View>
   );
 };
@@ -49,7 +73,15 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: 'bold',
     color: colors.primary,
-    marginBottom: 16,
+    marginBottom: 8,
+  },
+  sectionHeader: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: colors.subText,
+    marginTop: 8,
+    marginBottom: 4,
+    textTransform: 'uppercase',
   },
   noDetectionText: {
     fontSize: 16,
@@ -59,7 +91,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   resultsContainer: {
-    marginTop: 8,
+    marginTop: 4,
   },
   row: {
     flexDirection: 'row',
@@ -76,5 +108,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: colors.text,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: '#E0E0E0',
+    marginVertical: 12,
   },
 });

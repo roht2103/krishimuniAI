@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { Snackbar } from 'react-native-paper';
 import { colors } from '../theme/colors';
@@ -7,16 +7,42 @@ import { ActionButton } from '../components/ActionButton';
 import { ResultCard } from '../components/ResultCard';
 import { LoadingDialog } from '../components/LoadingDialog';
 import { ImagePickerService } from '../services/ImagePickerService';
+import { OnnxInferenceService } from '../services/OnnxInferenceService';
+import { Detection } from '../models/Detection';
 
 export const ImageDetectionScreen = () => {
   const [imageUri, setImageUri] = useState<string | null>(null);
+  const [detections, setDetections] = useState<Detection[]>([]);
+  const [inferenceTime, setInferenceTime] = useState<number>(0);
+  const [hasAttempted, setHasAttempted] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
+
   const [snackbarVisible, setSnackbarVisible] = useState(false);
+  const [snackbarMessage, setSnackbarMessage] = useState('');
+
+  // Initialize model on mount to avoid delay later
+  useEffect(() => {
+    OnnxInferenceService.initialize().catch(err => {
+      showError("Failed to initialize AI model.");
+    });
+  }, []);
+
+  const showError = (msg: string) => {
+    setSnackbarMessage(msg);
+    setSnackbarVisible(true);
+  };
+
+  const resetResults = () => {
+    setDetections([]);
+    setInferenceTime(0);
+    setHasAttempted(false);
+  };
 
   const handleCapture = async () => {
     const uri = await ImagePickerService.captureFromCamera();
     if (uri) {
       setImageUri(uri);
+      resetResults();
     }
   };
 
@@ -24,69 +50,85 @@ export const ImageDetectionScreen = () => {
     const uri = await ImagePickerService.pickFromGallery();
     if (uri) {
       setImageUri(uri);
+      resetResults();
     }
   };
 
-  const handleDetectDisease = () => {
-    setIsDetecting(true);
+  const handleDetectDisease = async () => {
+    if (!imageUri) return;
 
-    // Simulate 2-second AI inference loading
-    setTimeout(() => {
+    setIsDetecting(true);
+    setHasAttempted(true);
+
+    try {
+      const result = await OnnxInferenceService.detect(imageUri);
+      setDetections(result.detections);
+      console.log(result.detections)
+      setInferenceTime(result.inferenceTime);
+    } catch (err) {
+      console.error(err);
+      showError("Inference failed.");
+    } finally {
       setIsDetecting(false);
-      setSnackbarVisible(true);
-    }, 2000);
+    }
   };
 
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        
-        {/* Image Preview */}
-        <ImagePreviewCard imageUri={imageUri} />
+
+        {/* Image Preview with Bounding Boxes */}
+        <ImagePreviewCard imageUri={imageUri} detections={detections} />
 
         {/* Action Buttons (Capture/Upload) */}
         <View style={styles.actionRow}>
-          <ActionButton 
-            label="Capture Image" 
-            iconName="camera" 
-            onPress={handleCapture} 
+          <ActionButton
+            label="Capture Image"
+            iconName="camera"
+            onPress={handleCapture}
             variant="secondary"
-            style={styles.halfButton} 
+            style={styles.halfButton}
+            disabled={isDetecting}
           />
-          <ActionButton 
-            label="Upload Image" 
-            iconName="image-multiple" 
-            onPress={handleUpload} 
+          <ActionButton
+            label="Upload Image"
+            iconName="image-multiple"
+            onPress={handleUpload}
             variant="secondary"
-            style={styles.halfButton} 
+            style={styles.halfButton}
+            disabled={isDetecting}
           />
         </View>
 
-        {/* Result Card Placeholder */}
-        <ResultCard hasDetection={false} />
+        {/* Result Card displaying detections */}
+        <ResultCard
+          detections={detections}
+          inferenceTime={inferenceTime}
+          hasAttempted={hasAttempted}
+        />
 
       </ScrollView>
 
       {/* Fixed Bottom Button */}
       <View style={styles.bottomContainer}>
-        <ActionButton 
-          label="Detect Disease" 
-          onPress={handleDetectDisease} 
-          disabled={!imageUri}
+        <ActionButton
+          label="Detect Disease"
+          onPress={handleDetectDisease}
+          disabled={!imageUri || isDetecting}
           variant="primary"
         />
       </View>
 
       {/* Dialog & Snackbar Overlays */}
       <LoadingDialog visible={isDetecting} />
-      
+
       <Snackbar
         visible={snackbarVisible}
         onDismiss={() => setSnackbarVisible(false)}
         duration={3000}
         style={styles.snackbar}
       >
-        ONNX inference will be implemented in the next step.
+        {snackbarMessage}
       </Snackbar>
     </View>
   );
@@ -99,7 +141,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40, // Space for bottom button
+    paddingBottom: 40,
   },
   actionRow: {
     flexDirection: 'row',
