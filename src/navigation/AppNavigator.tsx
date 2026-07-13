@@ -34,7 +34,7 @@ export const AppNavigator = () => {
       <Stack.Screen 
         name="LiveDetection" 
         component={LiveDetectionScreen} 
-        options={{ title: 'Live Detection' }} 
+        options={{ headerShown: false, orientation: 'landscape' }} 
       />
     </Stack.Navigator>
   );

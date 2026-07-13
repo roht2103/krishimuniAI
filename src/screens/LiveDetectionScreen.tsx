@@ -1,15 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, SafeAreaView, Alert } from 'react-native';
+import { View, StyleSheet, SafeAreaView, Alert, TouchableOpacity } from 'react-native';
 import { usePhotoOutput } from 'react-native-vision-camera';
+import { useNavigation } from '@react-navigation/native';
+import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { CameraService } from '../services/CameraService';
 import { CameraPreview } from '../components/CameraPreview';
 import { DetectionOverlay } from '../components/DetectionOverlay';
 import { StatusCard } from '../components/StatusCard';
-import { BottomInfoPanel } from '../components/BottomInfoPanel';
+import { RowInfoCard } from '../components/RowInfoCard';
 import { ControlBar } from '../components/ControlBar';
 import { PermissionView } from '../components/PermissionView';
 
 export const LiveDetectionScreen = () => {
+  const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
   const [isCameraReady, setIsCameraReady] = useState<boolean>(false);
   const [isDetecting, setIsDetecting] = useState<boolean>(false);
@@ -65,13 +68,44 @@ export const LiveDetectionScreen = () => {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.cameraContainer}>
-        <CameraPreview isActive={true} photoOutput={photoOutput} />
+        <CameraPreview isActive={true} photoOutput={photoOutput} flashEnabled={flashEnabled} />
+        
         <DetectionOverlay isDetecting={isDetecting} />
+        
+        {/* Top UI Elements */}
+        <TouchableOpacity 
+          style={styles.backButton} 
+          onPress={() => navigation.goBack()}
+        >
+          <Icon name="arrow-left" size={28} color="#FFFFFF" />
+        </TouchableOpacity>
+
         <StatusCard cameraReady={isCameraReady} isDetecting={isDetecting} />
-      </View>
-      
-      <View style={styles.bottomSection}>
-        <BottomInfoPanel />
+
+        {/* Dummy Data for Left Row */}
+        <RowInfoCard 
+          title="LEFT ROW"
+          position="left"
+          disease="Early Blight"
+          confidence="95%"
+          severity="Severe"
+          dosage="80%"
+          healthyLeaves={4}
+          infectedLeaves={9}
+        />
+
+        {/* Dummy Data for Right Row */}
+        <RowInfoCard 
+          title="RIGHT ROW"
+          position="right"
+          disease="Septoria"
+          confidence="91%"
+          severity="Mild"
+          dosage="20%"
+          healthyLeaves={10}
+          infectedLeaves={2}
+        />
+
         <ControlBar 
           isDetecting={isDetecting}
           flashEnabled={flashEnabled}
@@ -94,9 +128,16 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
   },
-  bottomSection: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+  backButton: {
+    position: 'absolute',
+    top: 16,
+    left: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 20,
   },
 });

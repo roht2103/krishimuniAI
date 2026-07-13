@@ -1,7 +1,6 @@
 import React from 'react';
 import { View, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { colors } from '../theme/colors';
 
 interface ControlBarProps {
   isDetecting: boolean;
@@ -23,10 +22,9 @@ export const ControlBar: React.FC<ControlBarProps> = ({
       <TouchableOpacity style={styles.iconButton} onPress={onToggleFlash}>
         <Icon 
           name={flashEnabled ? "flash" : "flash-off"} 
-          size={28} 
-          color={flashEnabled ? "#FFC107" : "#757575"} 
+          size={32} 
+          color={flashEnabled ? "#FFC107" : "#FFFFFF"} 
         />
-        <Text style={styles.iconText}>Flash</Text>
       </TouchableOpacity>
 
       <TouchableOpacity 
@@ -39,8 +37,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
       </TouchableOpacity>
 
       <TouchableOpacity style={styles.iconButton} onPress={onCaptureScreenshot}>
-        <Icon name="camera-iris" size={28} color="#757575" />
-        <Text style={styles.iconText}>Capture</Text>
+        <Icon name="camera-iris" size={32} color="#FFFFFF" />
       </TouchableOpacity>
     </View>
   );
@@ -48,39 +45,44 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 
 const styles = StyleSheet.create({
   container: {
+    position: 'absolute',
+    bottom: 24,
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-evenly',
-    paddingVertical: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    borderRadius: 40,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    gap: 32,
+    zIndex: 10,
   },
   iconButton: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 64,
-  },
-  iconText: {
-    fontSize: 12,
-    color: '#757575',
-    marginTop: 4,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
   },
   mainButton: {
     backgroundColor: '#2E7D32', // Primary Green
     paddingVertical: 16,
     paddingHorizontal: 32,
     borderRadius: 30,
-    elevation: 2,
+    elevation: 4,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
   },
   mainButtonStop: {
     backgroundColor: '#D32F2F', // Red for stop
   },
   mainButtonText: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: 'bold',
+    letterSpacing: 1,
   },
 });

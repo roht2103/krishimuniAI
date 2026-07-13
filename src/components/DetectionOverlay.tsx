@@ -1,6 +1,5 @@
 import React from 'react';
 import { View, StyleSheet, Text } from 'react-native';
-import Svg, { Rect, Line } from 'react-native-svg';
 
 interface DetectionOverlayProps {
   isDetecting: boolean;
@@ -9,46 +8,60 @@ interface DetectionOverlayProps {
 export const DetectionOverlay: React.FC<DetectionOverlayProps> = ({ isDetecting }) => {
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Svg height="100%" width="100%" style={StyleSheet.absoluteFill}>
-        {/* Target Frame Placeholder */}
-        <Rect
-          x="10%"
-          y="20%"
-          width="80%"
-          height="60%"
-          stroke={isDetecting ? "#4CAF50" : "#FFFFFF"}
-          strokeWidth="3"
-          fill="transparent"
-          strokeDasharray="10, 10"
-        />
-        
-        {/* Crosshair Center */}
-        <Line x1="50%" y1="48%" x2="50%" y2="52%" stroke="#FFFFFF" strokeWidth="2" />
-        <Line x1="48%" y1="50%" x2="52%" y2="50%" stroke="#FFFFFF" strokeWidth="2" />
-      </Svg>
+      {/* Middle Line dividing screen into two halves */}
+      <View style={styles.middleLine} />
 
-      <View style={styles.statusContainer}>
-        <Text style={styles.statusText}>
-          {isDetecting ? "Analyzing..." : "Waiting for AI Detection..."}
-        </Text>
-      </View>
+      {/* Center Crosshair */}
+      <View style={styles.crosshairVertical} />
+      <View style={styles.crosshairHorizontal} />
+
+      <Text style={[styles.roiLabel, { left: '25%', transform: [{ translateX: -40 }] }]}>LEFT ROW</Text>
+      <Text style={[styles.roiLabel, { left: '75%', transform: [{ translateX: -45 }] }]}>RIGHT ROW</Text>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  statusContainer: {
+  roiLabel: {
     position: 'absolute',
-    top: '15%',
-    alignSelf: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  statusText: {
+    top: '10%',
     color: '#FFF',
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: 'bold',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    overflow: 'hidden',
+    letterSpacing: 1,
+  },
+  middleLine: {
+    position: 'absolute',
+    left: '50%',
+    top: 0,
+    bottom: 0,
+    width: 0,
+    borderLeftWidth: 2,
+    borderColor: '#FFFFFF',
+    borderStyle: 'dashed',
+    marginLeft: -1,
+  },
+  crosshairVertical: {
+    position: 'absolute',
+    left: '50%',
+    top: '48%',
+    height: '4%',
+    width: 2,
+    backgroundColor: '#FFFFFF',
+    marginLeft: -1,
+  },
+  crosshairHorizontal: {
+    position: 'absolute',
+    top: '50%',
+    left: '48%',
+    width: '4%',
+    height: 2,
+    backgroundColor: '#FFFFFF',
+    marginTop: -1,
   },
 });

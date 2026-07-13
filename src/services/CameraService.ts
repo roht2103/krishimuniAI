@@ -1,4 +1,6 @@
 import { VisionCamera, PermissionStatus } from 'react-native-vision-camera';
+import { PermissionsAndroid, Platform } from 'react-native';
+import RNFS from 'react-native-fs';
 
 export class CameraService {
   /**
@@ -31,10 +33,16 @@ export class CameraService {
     if (!photoOutput) return null;
     
     try {
-      const photo = await photoOutput.takePhoto({
-        flash: flashEnabled ? 'on' : 'off',
-      });
-      return photo.path;
+      const photoFile = await photoOutput.capturePhotoToFile({
+        flashMode: flashEnabled ? 'on' : 'off',
+      }, {});
+      
+      const fileName = `Krishigati_${Date.now()}.jpg`;
+      const destPath = `${RNFS.PicturesDirectoryPath}/${fileName}`;
+      
+      await RNFS.copyFile(photoFile.filePath, destPath);
+      
+      return destPath;
     } catch (error) {
       console.error('Error capturing photo:', error);
       return null;
