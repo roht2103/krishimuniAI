@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 import { Camera, useCameraDevice } from 'react-native-vision-camera';
 
@@ -10,6 +10,7 @@ interface CameraPreviewProps {
 
 export const CameraPreview: React.FC<CameraPreviewProps> = ({ isActive, photoOutput, flashEnabled }) => {
   const device = useCameraDevice('back');
+  const [isPreviewActive, setIsPreviewActive] = useState(false);
 
   if (!device) {
     return (
@@ -27,7 +28,9 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({ isActive, photoOut
       device={device}
       isActive={isActive}
       outputs={outputs}
-      torchMode={flashEnabled ? 'on' : 'off'}
+      onPreviewStarted={() => setIsPreviewActive(true)}
+      onPreviewStopped={() => setIsPreviewActive(false)}
+      torchMode={isPreviewActive ? (flashEnabled ? 'on' : 'off') : undefined}
     />
   );
 };
