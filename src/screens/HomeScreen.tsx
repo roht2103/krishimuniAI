@@ -10,9 +10,9 @@ export const HomeScreen = ({ navigation }: any) => {
       <ScrollView contentContainerStyle={styles.container}>
         {/* Header Section */}
         <View style={styles.header}>
-          <Text style={styles.title}>KrishigatiAI</Text>
+          <Text style={styles.title}>KrishimuniAI</Text>
           <Text style={styles.subtitle}>AI Powered Tomato Disease Detection</Text>
-          
+
           <View style={styles.illustrationContainer}>
             <Icon name="sprout" size={80} color={colors.primary} />
           </View>
@@ -38,7 +38,7 @@ export const HomeScreen = ({ navigation }: any) => {
         {/* Footer Section */}
         <View style={styles.footer}>
           <Text style={styles.versionText}>Version 1.0</Text>
-          <Text style={styles.poweredByText}>Powered by KrishigatiAI</Text>
+          <Text style={styles.poweredByText}>Powered by KrishimuniAI</Text>
         </View>
       </ScrollView>
     </SafeAreaView>
