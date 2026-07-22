@@ -12,7 +12,6 @@ export const HomeScreen = ({ navigation }: any) => {
         <View style={styles.header}>
           <Text style={styles.title}>KrishimuniAI</Text>
           <Text style={styles.subtitle}>AI Powered Tomato Disease Detection</Text>
-
           <View style={styles.illustrationContainer}>
             <Icon name="sprout" size={80} color={colors.primary} />
           </View>

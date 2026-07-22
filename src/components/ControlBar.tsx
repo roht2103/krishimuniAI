@@ -4,6 +4,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
 interface ControlBarProps {
   isDetecting: boolean;
+  modelReady: boolean;
   flashEnabled: boolean;
   onToggleDetection: () => void;
   onCaptureScreenshot: () => void;
@@ -12,6 +13,7 @@ interface ControlBarProps {
 
 export const ControlBar: React.FC<ControlBarProps> = ({
   isDetecting,
+  modelReady,
   flashEnabled,
   onToggleDetection,
   onCaptureScreenshot,
@@ -27,12 +29,17 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         />
       </TouchableOpacity>
 
-      <TouchableOpacity 
-        style={[styles.mainButton, isDetecting && styles.mainButtonStop]} 
+      <TouchableOpacity
+        style={[
+          styles.mainButton,
+          isDetecting && styles.mainButtonStop,
+          !modelReady && !isDetecting && styles.mainButtonDisabled,
+        ]}
         onPress={onToggleDetection}
+        disabled={!modelReady && !isDetecting}
       >
         <Text style={styles.mainButtonText}>
-          {isDetecting ? "Stop Detection" : "Start Detection"}
+          {isDetecting ? "Stop Detection" : modelReady ? "Start Detection" : "Loading Model..."}
         </Text>
       </TouchableOpacity>
 
@@ -78,6 +85,9 @@ const styles = StyleSheet.create({
   },
   mainButtonStop: {
     backgroundColor: '#D32F2F', // Red for stop
+  },
+  mainButtonDisabled: {
+    backgroundColor: '#616161',
   },
   mainButtonText: {
     color: '#FFFFFF',

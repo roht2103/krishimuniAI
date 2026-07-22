@@ -1,11 +1,14 @@
 import React from 'react';
 import { View, StyleSheet, Text } from 'react-native';
 
+import { Detection } from '../utils/tflitePostprocess';
+
 interface DetectionOverlayProps {
   isDetecting: boolean;
+  detections?: Detection[];
 }
 
-export const DetectionOverlay: React.FC<DetectionOverlayProps> = ({ isDetecting }) => {
+export const DetectionOverlay: React.FC<DetectionOverlayProps> = ({ isDetecting, detections }) => {
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {/* Middle Line dividing screen into two halves */}

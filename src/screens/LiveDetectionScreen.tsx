@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, SafeAreaView, Alert, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, SafeAreaView, Alert, TouchableOpacity, Text } from 'react-native';
 import { usePhotoOutput } from 'react-native-vision-camera';
 import { useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -10,15 +10,23 @@ import { StatusCard } from '../components/StatusCard';
 import { RowInfoCard } from '../components/RowInfoCard';
 import { ControlBar } from '../components/ControlBar';
 import { PermissionView } from '../components/PermissionView';
+import { useTFLiteDetector } from '../hooks/useTFLiteDetector';
 
 export const LiveDetectionScreen = () => {
   const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
   const [isCameraReady, setIsCameraReady] = useState<boolean>(false);
-  const [isDetecting, setIsDetecting] = useState<boolean>(false);
   const [flashEnabled, setFlashEnabled] = useState<boolean>(false);
-  
+
   const photoOutput = usePhotoOutput();
+  const {
+    isReady: isTFLiteReady,
+    isDetecting,
+    detections,
+    frameOutput,
+    setDetecting,
+    debugInfo,
+  } = useTFLiteDetector();
 
   useEffect(() => {
     checkPermission();
@@ -43,7 +51,7 @@ export const LiveDetectionScreen = () => {
   };
 
   const handleToggleDetection = () => {
-    setIsDetecting(!isDetecting);
+    setDetecting(!isDetecting);
   };
 
   const handleCaptureScreenshot = async () => {
@@ -68,51 +76,67 @@ export const LiveDetectionScreen = () => {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.cameraContainer}>
-        <CameraPreview isActive={true} photoOutput={photoOutput} flashEnabled={flashEnabled} />
-        
-        <DetectionOverlay isDetecting={isDetecting} />
-        
+        <CameraPreview
+          isActive={isCameraReady}
+          photoOutput={photoOutput}
+          flashEnabled={flashEnabled}
+          frameOutput={frameOutput}
+        />
+
+        {/* Always show the partition line overlay */}
+        <DetectionOverlay isDetecting={isDetecting} detections={detections} />
+
         {/* Top UI Elements */}
-        <TouchableOpacity 
-          style={styles.backButton} 
+        <TouchableOpacity
+          style={styles.backButton}
           onPress={() => navigation.goBack()}
         >
           <Icon name="arrow-left" size={28} color="#FFFFFF" />
         </TouchableOpacity>
 
-        <StatusCard cameraReady={isCameraReady} isDetecting={isDetecting} />
+        <StatusCard
+          cameraReady={isCameraReady}
+          modelReady={isTFLiteReady}
+          isDetecting={isDetecting}
+        />
 
-        {/* Dummy Data for Left Row */}
-        <RowInfoCard 
+        {/* Left Row Info */}
+        <RowInfoCard
           title="LEFT ROW"
           position="left"
-          disease="Early Blight"
-          confidence="95%"
-          severity="Severe"
-          dosage="80%"
-          healthyLeaves={4}
-          infectedLeaves={9}
+          disease={detections.length > 0 ? detections[0].className : 'Scanning...'}
+          confidence={detections.length > 0 ? `${Math.round(detections[0].confidence * 100)}%` : '--'}
+          severity="N/A"
+          dosage="N/A"
+          healthyLeaves={0}
+          infectedLeaves={detections.length > 0 ? 1 : 0}
         />
 
-        {/* Dummy Data for Right Row */}
-        <RowInfoCard 
+        {/* Right Row Info */}
+        <RowInfoCard
           title="RIGHT ROW"
           position="right"
-          disease="Septoria"
-          confidence="91%"
-          severity="Mild"
-          dosage="20%"
-          healthyLeaves={10}
-          infectedLeaves={2}
+          disease={detections.length > 1 ? detections[1].className : 'Scanning...'}
+          confidence={detections.length > 1 ? `${Math.round(detections[1].confidence * 100)}%` : '--'}
+          severity="N/A"
+          dosage="N/A"
+          healthyLeaves={0}
+          infectedLeaves={detections.length > 1 ? 1 : 0}
         />
 
-        <ControlBar 
+        <ControlBar
           isDetecting={isDetecting}
+          modelReady={isTFLiteReady}
           flashEnabled={flashEnabled}
           onToggleDetection={handleToggleDetection}
           onCaptureScreenshot={handleCaptureScreenshot}
           onToggleFlash={handleToggleFlash}
         />
+        {/* Debug overlay */}
+        <View style={styles.debugOverlay}>
+          <Text style={styles.debugText}>{debugInfo}</Text>
+        </View>
+
       </View>
     </SafeAreaView>
   );
@@ -139,5 +163,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 20,
+  },
+  debugOverlay: {
+    position: 'absolute',
+    bottom: 90,
+    left: 10,
+    right: 10,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    padding: 8,
+    borderRadius: 8,
+    zIndex: 50,
+  },
+  debugText: {
+    color: '#0f0',
+    fontSize: 10,
+    fontFamily: 'monospace',
   },
 });

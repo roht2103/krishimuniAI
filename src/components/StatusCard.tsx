@@ -4,10 +4,11 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
 interface StatusCardProps {
   cameraReady: boolean;
+  modelReady: boolean;
   isDetecting: boolean;
 }
 
-export const StatusCard: React.FC<StatusCardProps> = ({ cameraReady, isDetecting }) => {
+export const StatusCard: React.FC<StatusCardProps> = ({ cameraReady, modelReady, isDetecting }) => {
   return (
     <View style={styles.container}>
       <StatusItem 
@@ -19,8 +20,8 @@ export const StatusCard: React.FC<StatusCardProps> = ({ cameraReady, isDetecting
       <StatusItem 
         icon="brain" 
         label="AI Model" 
-        value={isDetecting ? "Running" : "Waiting"} 
-        color={isDetecting ? "#4CAF50" : "#9E9E9E"} 
+        value={isDetecting ? "Running" : modelReady ? "Ready" : "Loading"}
+        color={isDetecting || modelReady ? "#4CAF50" : "#9E9E9E"}
       />
       <StatusItem 
         icon="speedometer" 

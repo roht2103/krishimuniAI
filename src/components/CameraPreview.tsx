@@ -6,9 +6,10 @@ interface CameraPreviewProps {
   isActive: boolean;
   photoOutput: any;
   flashEnabled: boolean;
+  frameOutput?: any;
 }
 
-export const CameraPreview: React.FC<CameraPreviewProps> = ({ isActive, photoOutput, flashEnabled }) => {
+export const CameraPreview: React.FC<CameraPreviewProps> = ({ isActive, photoOutput, flashEnabled, frameOutput }) => {
   const device = useCameraDevice('back');
   const [isPreviewActive, setIsPreviewActive] = useState(false);
 
@@ -20,7 +21,10 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({ isActive, photoOut
     );
   }
 
-  const outputs = photoOutput ? [photoOutput] : [];
+  // VisionCamera v5: all outputs go into the outputs array
+  const outputs: any[] = [];
+  if (photoOutput) outputs.push(photoOutput);
+  if (frameOutput) outputs.push(frameOutput);
 
   return (
     <Camera
