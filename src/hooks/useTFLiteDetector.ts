@@ -1,10 +1,64 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import { useFrameOutput } from 'react-native-vision-camera';
 import type { Frame } from 'react-native-vision-camera';
-import { useTensorflowModel } from 'react-native-fast-tflite';
+import { loadTensorflowModel } from 'react-native-fast-tflite';
+import type { TfliteModel } from 'react-native-fast-tflite';
 import { runOnJS } from 'react-native-worklets';
 import { useSharedValue } from 'react-native-reanimated';
+import RNFS from 'react-native-fs';
 import { Detection } from '../utils/tflitePostprocess';
+
+type TensorflowState =
+  | { state: 'loading'; model: undefined }
+  | { state: 'loaded'; model: TfliteModel }
+  | { state: 'error'; model: undefined; error: Error };
+
+const MODEL_ASSET = require('../assets/best.tflite');
+let cachedTfliteModel: TfliteModel | null = null;
+let tfliteModelPromise: Promise<TfliteModel> | null = null;
+let lastModelLoadMs: number | null = null;
+
+const loadLiveModel = (): Promise<TfliteModel> => {
+  if (cachedTfliteModel != null) return Promise.resolve(cachedTfliteModel);
+  if (tfliteModelPromise != null) return tfliteModelPromise;
+
+  tfliteModelPromise = (async () => {
+    const startedAt = Date.now();
+    // The Android project includes best.tflite in src/main/assets. Copying it
+    // once to the app cache avoids fetching a 5 MB Metro URL in development.
+    let source: number | { url: string } = MODEL_ASSET;
+    if (Platform.OS === 'android') {
+      try {
+        const localPath = `${RNFS.CachesDirectoryPath}/best.tflite`;
+        if (!(await RNFS.exists(localPath))) {
+          await RNFS.copyFileAssets('best.tflite', localPath);
+        }
+        source = { url: `file://${localPath}` };
+      } catch (error) {
+        // Keep the Metro asset as a fallback for installations that were
+        // built before the native Android asset was added.
+        console.warn('Could not prepare local TFLite asset; using bundle asset.', error);
+      }
+    }
+
+    const loadedModel = await loadTensorflowModel(source, []);
+    lastModelLoadMs = Date.now() - startedAt;
+    cachedTfliteModel = loadedModel;
+    return loadedModel;
+  })().catch(error => {
+    // Allow a later screen visit to retry after a transient asset/network
+    // failure instead of keeping a rejected promise forever.
+    tfliteModelPromise = null;
+    throw error;
+  });
+
+  return tfliteModelPromise;
+};
+
+// Start loading before the live screen is opened. The hook below uses the
+// same cached promise, so preloading never creates a second interpreter.
+export const preloadTfliteModel = (): Promise<TfliteModel> => loadLiveModel();
 
 const CLASS_NAMES = [
   'Early Blight', 'Healthy', 'Late Blight', 'Leaf Miner',
@@ -46,13 +100,41 @@ export const useTFLiteDetector = () => {
   const visitedVegetation = useMemo(() => new Uint8Array(20 * 20), []);
   const vegetationStack = useMemo(() => new Int32Array(20 * 20), []);
 
-  const tensorflow = useTensorflowModel(require('../assets/best.tflite'), []);
+  const [tensorflow, setTensorflow] = useState<TensorflowState>(() => (
+    cachedTfliteModel != null
+      ? { state: 'loaded', model: cachedTfliteModel }
+      : { state: 'loading', model: undefined }
+  ));
+
+  useEffect(() => {
+    if (cachedTfliteModel != null) return;
+
+    let cancelled = false;
+    loadLiveModel()
+      .then(loadedModel => {
+        if (!cancelled) setTensorflow({ state: 'loaded', model: loadedModel });
+      })
+      .catch(error => {
+        if (!cancelled) {
+          setTensorflow({
+            state: 'error',
+            model: undefined,
+            error: error instanceof Error ? error : new Error(String(error)),
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const model = tensorflow.state === 'loaded' ? tensorflow.model : undefined;
   const outputShape = model?.outputs?.[0]?.shape;
 
   useEffect(() => {
     if (tensorflow.state === 'loading') {
-      setDebugInfo('Loading model...');
+      setDebugInfo(Platform.OS === 'android' ? 'Loading local model...' : 'Loading model...');
       return;
     }
 
@@ -67,7 +149,8 @@ export const useTFLiteDetector = () => {
     const outputInfo = tensorflow.model.outputs
       .map(tensor => `${tensor.name}[${tensor.shape.join(',')}]${tensor.dataType}`)
       .join('; ');
-    setDebugInfo(`Model loaded!\nIN: ${inputInfo}\nOUT: ${outputInfo}\nCamera resizer: Custom Safe JS Resizer`);
+    const loadTime = lastModelLoadMs == null ? 'cached' : `${lastModelLoadMs}ms`;
+    setDebugInfo(`Model loaded in ${loadTime}!\nIN: ${inputInfo}\nOUT: ${outputInfo}\nCamera resizer: Custom Safe JS Resizer`);
   }, [tensorflow]);
 
   const onResultsFromWorklet = useCallback((
