@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, SafeAreaView, Alert, TouchableOpacity, Text } from 'react-native';
+import { View, StyleSheet, SafeAreaView, Alert, TouchableOpacity } from 'react-native';
 import { usePhotoOutput } from 'react-native-vision-camera';
 import { useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -25,10 +25,13 @@ export const LiveDetectionScreen = () => {
     detections,
     frameOutput,
     setDetecting,
-    debugInfo,
   } = useTFLiteDetector();
-  const leftDetection = detections.find(detection => detection.x < 0.5);
-  const rightDetection = detections.find(detection => detection.x >= 0.5);
+  const leftDetections = detections.filter(detection => detection.x < 0.5);
+  const rightDetections = detections.filter(detection => detection.x >= 0.5);
+  const leftDetection = leftDetections[0];
+  const rightDetection = rightDetections[0];
+  const leftHealthyLeaves = leftDetections.filter(detection => detection.className === 'Healthy').length;
+  const rightHealthyLeaves = rightDetections.filter(detection => detection.className === 'Healthy').length;
 
   useEffect(() => {
     checkPermission();
@@ -110,8 +113,8 @@ export const LiveDetectionScreen = () => {
           confidence={leftDetection ? `${Math.round(leftDetection.confidence * 100)}%` : '--'}
           severity="N/A"
           dosage="N/A"
-          healthyLeaves={0}
-          infectedLeaves={leftDetection ? 1 : 0}
+          healthyLeaves={leftHealthyLeaves}
+          infectedLeaves={leftDetections.length - leftHealthyLeaves}
         />
 
         {/* Right Row Info */}
@@ -122,8 +125,8 @@ export const LiveDetectionScreen = () => {
           confidence={rightDetection ? `${Math.round(rightDetection.confidence * 100)}%` : '--'}
           severity="N/A"
           dosage="N/A"
-          healthyLeaves={0}
-          infectedLeaves={rightDetection ? 1 : 0}
+          healthyLeaves={rightHealthyLeaves}
+          infectedLeaves={rightDetections.length - rightHealthyLeaves}
         />
 
         <ControlBar
@@ -135,9 +138,9 @@ export const LiveDetectionScreen = () => {
           onToggleFlash={handleToggleFlash}
         />
         {/* Debug overlay */}
-        <View style={styles.debugOverlay}>
+        {/* <View style={styles.debugOverlay}>
           <Text style={styles.debugText}>{debugInfo}</Text>
-        </View>
+        </View> */}
 
       </View>
     </SafeAreaView>

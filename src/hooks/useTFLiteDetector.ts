@@ -155,8 +155,7 @@ export const useTFLiteDetector = () => {
   }, [tensorflow]);
 
   const onResultsFromWorklet = useCallback((
-    leftResult: WorkletDetection | null,
-    rightResult: WorkletDetection | null,
+    results: WorkletDetection[],
     totalDets: number,
     inferenceMs: number,
     resizeMs: number,
@@ -179,9 +178,9 @@ export const useTFLiteDetector = () => {
       });
     };
 
-    // Results are already ordered as [left, right] by the frame worklet.
-    appendResult(leftResult);
-    appendResult(rightResult);
+    // Results are sorted by confidence; the screen selects the strongest
+    // result in each half for its row summary while the overlay renders all.
+    for (const result of results) appendResult(result);
 
     setDetections(nextDetections);
     setDebugInfo(debugMessage);
@@ -218,7 +217,7 @@ export const useTFLiteDetector = () => {
 
     try {
       if (!frame.hasPixelBuffer) {
-        runOnJS(onResultsFromWorklet)(null, null, 0, 0, 0, 'Camera frame has no pixel buffer');
+        runOnJS(onResultsFromWorklet)([], 0, 0, 0, 'Camera frame has no pixel buffer');
         return;
       }
 
@@ -243,7 +242,7 @@ export const useTFLiteDetector = () => {
         // one-channel RGB image (which causes very confident false positives).
         const planes = frame.getPlanes();
         if (planes.length < 2) {
-          runOnJS(onResultsFromWorklet)(null, null, 0, 0, 0, 'Camera returned incomplete YUV planes');
+          runOnJS(onResultsFromWorklet)([], 0, 0, 0, 'Camera returned incomplete YUV planes');
           return;
         }
         yPlane = new Uint8Array(planes[0].getPixelBuffer());
@@ -265,7 +264,7 @@ export const useTFLiteDetector = () => {
         pixels = new Uint8Array(frame.getPixelBuffer());
         const actualSize = pixels.byteLength;
         if (actualSize < sourceWidth * sourceHeight) {
-          runOnJS(onResultsFromWorklet)(null, null, 0, 0, 0, `Buffer too small: w=${sourceWidth}, h=${sourceHeight}, bytes=${actualSize}`);
+          runOnJS(onResultsFromWorklet)([], 0, 0, 0, `Buffer too small: w=${sourceWidth}, h=${sourceHeight}, bytes=${actualSize}`);
           return;
         }
         if (actualSize >= sourceWidth * sourceHeight * 4) channels = 4;
@@ -356,7 +355,7 @@ export const useTFLiteDetector = () => {
         if (now - lastNoLeafReport.value >= 2000) {
           lastNoLeafReport.value = now;
           runOnJS(onResultsFromWorklet)(
-            null, null, 0, 0, 0,
+            [], 0, 0, 0,
             `No leaf area detected (${Math.round(vegetationRatio * 100)}% vegetation, cluster ${largestVegetationCluster})`,
           );
         }
@@ -422,7 +421,7 @@ export const useTFLiteDetector = () => {
       const inferenceMs = Date.now() - inferenceStart;
 
       if (outputs.length === 0) {
-        runOnJS(onResultsFromWorklet)(null, null, 0, inferenceMs, resizeMs, 'Model returned no output tensors');
+        runOnJS(onResultsFromWorklet)([], 0, inferenceMs, resizeMs, 'Model returned no output tensors');
         return;
       }
 
@@ -522,8 +521,7 @@ export const useTFLiteDetector = () => {
           rightCandidate = candidate;
         }
       }
-      const leftResult: WorkletDetection | null = leftCandidate == null ? null : { ...leftCandidate };
-      const rightResult: WorkletDetection | null = rightCandidate == null ? null : { ...rightCandidate };
+      const results: WorkletDetection[] = selected.map(candidate => ({ ...candidate }));
       const totalDets = candidates.length;
 
       const debugMessage =
@@ -538,8 +536,7 @@ export const useTFLiteDetector = () => {
           ? ` | R: ${CLASS_NAMES[rightCandidate.classId]} ${(rightCandidate.confidence * 100).toFixed(1)}%`
           : ' | R: none');
       runOnJS(onResultsFromWorklet)(
-        leftResult,
-        rightResult,
+        results,
         totalDets,
         inferenceMs,
         resizeMs,
@@ -547,7 +544,7 @@ export const useTFLiteDetector = () => {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      runOnJS(onResultsFromWorklet)(null, null, 0, 0, 0, `Frame processing error: ${message}`);
+      runOnJS(onResultsFromWorklet)([], 0, 0, 0, `Frame processing error: ${message}`);
     } finally {
       isProcessing.value = false;
       frame.dispose();
