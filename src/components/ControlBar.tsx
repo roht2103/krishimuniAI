@@ -1,9 +1,11 @@
 import React from 'react';
 import { View, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface ControlBarProps {
   isDetecting: boolean;
+  modelReady: boolean;
   flashEnabled: boolean;
   onToggleDetection: () => void;
   onCaptureScreenshot: () => void;
@@ -12,11 +14,14 @@ interface ControlBarProps {
 
 export const ControlBar: React.FC<ControlBarProps> = ({
   isDetecting,
+  modelReady,
   flashEnabled,
   onToggleDetection,
   onCaptureScreenshot,
   onToggleFlash,
 }) => {
+  const { t } = useLanguage();
+
   return (
     <View style={styles.container}>
       <TouchableOpacity style={styles.iconButton} onPress={onToggleFlash}>
@@ -27,12 +32,17 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         />
       </TouchableOpacity>
 
-      <TouchableOpacity 
-        style={[styles.mainButton, isDetecting && styles.mainButtonStop]} 
+      <TouchableOpacity
+        style={[
+          styles.mainButton,
+          isDetecting && styles.mainButtonStop,
+          !modelReady && !isDetecting && styles.mainButtonDisabled,
+        ]}
         onPress={onToggleDetection}
+        disabled={!modelReady && !isDetecting}
       >
         <Text style={styles.mainButtonText}>
-          {isDetecting ? "Stop Detection" : "Start Detection"}
+          {isDetecting ? t('stopDetection') : modelReady ? t('startDetection') : t('loadingModel')}
         </Text>
       </TouchableOpacity>
 
@@ -78,6 +88,9 @@ const styles = StyleSheet.create({
   },
   mainButtonStop: {
     backgroundColor: '#D32F2F', // Red for stop
+  },
+  mainButtonDisabled: {
+    backgroundColor: '#616161',
   },
   mainButtonText: {
     color: '#FFFFFF',

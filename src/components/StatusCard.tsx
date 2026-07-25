@@ -1,30 +1,34 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface StatusCardProps {
   cameraReady: boolean;
+  modelReady: boolean;
   isDetecting: boolean;
 }
 
-export const StatusCard: React.FC<StatusCardProps> = ({ cameraReady, isDetecting }) => {
+export const StatusCard: React.FC<StatusCardProps> = ({ cameraReady, modelReady, isDetecting }) => {
+  const { t } = useLanguage();
+
   return (
     <View style={styles.container}>
       <StatusItem 
         icon="camera" 
-        label="Camera" 
-        value={cameraReady ? "Ready" : "Not Ready"} 
+        label={t('camera')}
+        value={cameraReady ? t('ready') : t('notReady')}
         color={cameraReady ? "#4CAF50" : "#F44336"} 
       />
       <StatusItem 
         icon="brain" 
-        label="AI Model" 
-        value={isDetecting ? "Running" : "Waiting"} 
-        color={isDetecting ? "#4CAF50" : "#9E9E9E"} 
+        label={t('aiModel')}
+        value={isDetecting ? t('running') : modelReady ? t('ready') : t('loading')}
+        color={isDetecting || modelReady ? "#4CAF50" : "#9E9E9E"}
       />
       <StatusItem 
         icon="speedometer" 
-        label="FPS" 
+        label={t('fps')}
         value="--" 
         color="#FFF" 
       />

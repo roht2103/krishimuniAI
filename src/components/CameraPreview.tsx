@@ -1,26 +1,37 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 import { Camera, useCameraDevice } from 'react-native-vision-camera';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface CameraPreviewProps {
   isActive: boolean;
   photoOutput: any;
   flashEnabled: boolean;
+  frameOutput?: any;
 }
 
-export const CameraPreview: React.FC<CameraPreviewProps> = ({ isActive, photoOutput, flashEnabled }) => {
+const CameraPreviewComponent: React.FC<CameraPreviewProps> = ({ isActive, photoOutput, flashEnabled, frameOutput }) => {
   const device = useCameraDevice('back');
   const [isPreviewActive, setIsPreviewActive] = useState(false);
+  const { t } = useLanguage();
+
+  // Keep the output list stable while the screen updates its overlays. A new
+  // array on every render can make VisionCamera tear down/reconfigure the
+  // capture session repeatedly during live inference.
+  const outputs = useMemo(() => {
+    const nextOutputs: any[] = [];
+    if (photoOutput) nextOutputs.push(photoOutput);
+    if (frameOutput) nextOutputs.push(frameOutput);
+    return nextOutputs;
+  }, [photoOutput, frameOutput]);
 
   if (!device) {
     return (
       <View style={styles.errorContainer}>
-        <Text style={styles.errorText}>No Camera Device Found</Text>
+        <Text style={styles.errorText}>{t('noCameraDevice')}</Text>
       </View>
     );
   }
-
-  const outputs = photoOutput ? [photoOutput] : [];
 
   return (
     <Camera
@@ -34,6 +45,8 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({ isActive, photoOut
     />
   );
 };
+
+export const CameraPreview = React.memo(CameraPreviewComponent);
 
 const styles = StyleSheet.create({
   errorContainer: {

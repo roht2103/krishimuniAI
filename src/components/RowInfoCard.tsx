@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface RowInfoCardProps {
   title: string;
@@ -22,27 +23,29 @@ export const RowInfoCard: React.FC<RowInfoCardProps> = ({
   infectedLeaves,
   position
 }) => {
+  const { t } = useLanguage();
+
   return (
     <View style={[styles.container, position === 'left' ? styles.leftPosition : styles.rightPosition]}>
       <Text style={styles.title}>{title}</Text>
       
       <View style={styles.row}>
-        <Text style={styles.label}>Disease:</Text>
+        <Text style={styles.label}>{t('disease')}</Text>
         <Text style={[styles.value, styles.diseaseText]}>{disease}</Text>
       </View>
       
       <View style={styles.row}>
-        <Text style={styles.label}>Confidence:</Text>
+        <Text style={styles.label}>{t('confidence')}</Text>
         <Text style={styles.value}>{confidence}</Text>
       </View>
       
       <View style={styles.row}>
-        <Text style={styles.label}>Severity:</Text>
+        <Text style={styles.label}>{t('severity')}</Text>
         <Text style={[styles.value, getSeverityColor(severity)]}>{severity}</Text>
       </View>
       
       <View style={styles.row}>
-        <Text style={styles.label}>Dosage:</Text>
+        <Text style={styles.label}>{t('dosage')}</Text>
         <Text style={styles.value}>{dosage}</Text>
       </View>
       
@@ -51,11 +54,11 @@ export const RowInfoCard: React.FC<RowInfoCardProps> = ({
       <View style={styles.statsRow}>
         <View style={styles.statBox}>
           <Text style={styles.statValue}>{healthyLeaves}</Text>
-          <Text style={styles.statLabel}>Healthy</Text>
+          <Text style={styles.statLabel}>{t('healthy')}</Text>
         </View>
         <View style={styles.statBox}>
           <Text style={styles.statValue}>{infectedLeaves}</Text>
-          <Text style={styles.statLabel}>Infected</Text>
+          <Text style={styles.statLabel}>{t('infected')}</Text>
         </View>
       </View>
     </View>

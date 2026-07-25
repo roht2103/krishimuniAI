@@ -2,17 +2,23 @@ import React from 'react';
 import { View, Text, StyleSheet, ScrollView, SafeAreaView } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { FeatureCard } from '../components/FeatureCard';
+import { LanguageToggle } from '../components/LanguageToggle';
 import { colors } from '../theme/colors';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export const HomeScreen = ({ navigation }: any) => {
+  const { t } = useLanguage();
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.container}>
+        <View style={styles.languageRow}>
+          <LanguageToggle />
+        </View>
         {/* Header Section */}
         <View style={styles.header}>
           <Text style={styles.title}>KrishimuniAI</Text>
-          <Text style={styles.subtitle}>AI Powered Tomato Disease Detection</Text>
-
+          <Text style={styles.subtitle}>{t('appSubtitle')}</Text>
           <View style={styles.illustrationContainer}>
             <Icon name="sprout" size={80} color={colors.primary} />
           </View>
@@ -20,25 +26,25 @@ export const HomeScreen = ({ navigation }: any) => {
 
         {/* Feature Cards */}
         <FeatureCard
-          title="Disease Detection"
-          description="Capture or upload a tomato leaf image to detect diseases."
+          title={t('diseaseDetection')}
+          description={t('diseaseDescription')}
           iconName="camera"
-          buttonText="Start Detection"
+          buttonText={t('startDetection')}
           onPress={() => navigation.navigate('ImageDetection')}
         />
 
         <FeatureCard
-          title="Live E-Bull Detection"
-          description="Real-time disease and severity detection while mounted on the E-Bull."
+          title={t('liveEBullDetection')}
+          description={t('liveDescription')}
           iconName="tractor"
-          buttonText="Start Live Detection"
+          buttonText={t('startLiveDetection')}
           onPress={() => navigation.navigate('LiveDetection')}
         />
 
         {/* Footer Section */}
         <View style={styles.footer}>
-          <Text style={styles.versionText}>Version 1.0</Text>
-          <Text style={styles.poweredByText}>Powered by KrishimuniAI</Text>
+          <Text style={styles.versionText}>{t('version')}</Text>
+          <Text style={styles.poweredByText}>{t('poweredBy')}</Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -53,6 +59,11 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     paddingBottom: 24,
+  },
+  languageRow: {
+    alignItems: 'flex-end',
+    paddingHorizontal: 16,
+    paddingTop: 40,
   },
   header: {
     alignItems: 'center',

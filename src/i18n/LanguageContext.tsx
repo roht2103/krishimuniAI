@@ -1,0 +1,189 @@
+import React, { createContext, PropsWithChildren, useContext, useMemo, useState } from 'react';
+import { useCallback, useEffect } from 'react';
+import RNFS from 'react-native-fs';
+
+export type Language = 'en' | 'mr';
+
+const english = {
+  appSubtitle: 'AI Powered Tomato Disease Detection',
+  diseaseDetection: 'Disease Detection',
+  diseaseDescription: 'Capture or upload a tomato leaf image to detect diseases.',
+  startDetection: 'Start Detection',
+  liveEBullDetection: 'Live E-Bull Detection',
+  liveDescription: 'Real-time disease and severity detection while mounted on the E-Bull.',
+  startLiveDetection: 'Start Live Detection',
+  version: 'Version 1.0',
+  poweredBy: 'Powered by KrishimuniAI',
+  language: 'Language',
+  english: 'English',
+  marathi: 'मराठी',
+  camera: 'Camera',
+  aiModel: 'AI Model',
+  fps: 'FPS',
+  ready: 'Ready',
+  notReady: 'Not Ready',
+  running: 'Running',
+  loading: 'Loading',
+  stopDetection: 'Stop Detection',
+  loadingModel: 'Loading Model...',
+  leftRow: 'LEFT ROW',
+  rightRow: 'RIGHT ROW',
+  disease: 'Disease:',
+  confidence: 'Confidence:',
+  severity: 'Severity:',
+  dosage: 'Dosage:',
+  healthy: 'Healthy',
+  infected: 'Infected',
+  scanning: 'Scanning...',
+  na: 'N/A',
+  detectionResult: 'Detection Result',
+  noDetectionPerformed: 'No detection performed',
+  detectedDiseases: 'Detected Diseases',
+  healthyNoDisease: 'Healthy / No Disease',
+  inferenceTime: 'Inference Time',
+  totalDetections: 'Total Detections',
+  noImageSelected: 'No image selected',
+  captureImage: 'Capture Image',
+  uploadImage: 'Upload Image',
+  detectDisease: 'Detect Disease',
+  runningAiModel: 'Running AI model...',
+  cameraPermissionRequired: 'Camera Permission Required',
+  cameraPermissionMessage: 'KrishigatiAI needs access to your camera for live disease detection.',
+  grantPermission: 'Grant Permission',
+  noCameraDevice: 'No Camera Device Found',
+  failedInitializeModel: 'Failed to initialize AI model.',
+  inferenceFailed: 'Inference failed.',
+  error: 'Error',
+  permissionDenied: 'Permission Denied',
+  screenshotCaptured: 'Screenshot Captured',
+  screenshotSaved: 'Screenshot saved at:',
+  failedScreenshot: 'Failed to capture screenshot',
+} as const;
+
+type TranslationKey = keyof typeof english;
+
+const marathi: Record<TranslationKey, string> = {
+  appSubtitle: 'एआयवर आधारित टोमॅटो रोग निदान',
+  diseaseDetection: 'रोग निदान',
+  diseaseDescription: 'टोमॅटोच्या पानाचा फोटो काढा किंवा अपलोड करा आणि रोग ओळखा.',
+  startDetection: 'निदान सुरू करा',
+  liveEBullDetection: 'लाइव्ह ई-बुल निदान',
+  liveDescription: 'ई-बुलवर असताना रोग आणि तीव्रतेचे रिअल-टाइम निदान.',
+  startLiveDetection: 'लाइव्ह निदान सुरू करा',
+  version: 'आवृत्ती १.०',
+  poweredBy: 'KrishimuniAI द्वारे समर्थित',
+  language: 'भाषा',
+  english: 'English',
+  marathi: 'मराठी',
+  camera: 'कॅमेरा',
+  aiModel: 'एआय मॉडेल',
+  fps: 'एफपीएस',
+  ready: 'तयार',
+  notReady: 'तयार नाही',
+  running: 'चालू',
+  loading: 'लोड होत आहे',
+  stopDetection: 'निदान थांबवा',
+  loadingModel: 'मॉडेल लोड होत आहे...',
+  leftRow: 'डावी रांग',
+  rightRow: 'उजवी रांग',
+  disease: 'रोग:',
+  confidence: 'विश्वास:',
+  severity: 'तीव्रता:',
+  dosage: 'डोस:',
+  healthy: 'निरोगी',
+  infected: 'बाधित',
+  scanning: 'तपासणी सुरू...',
+  na: 'लागू नाही',
+  detectionResult: 'निदानाचा निकाल',
+  noDetectionPerformed: 'निदान केलेले नाही',
+  detectedDiseases: 'आढळलेले रोग',
+  healthyNoDisease: 'निरोगी / रोग नाही',
+  inferenceTime: 'निदान वेळ',
+  totalDetections: 'एकूण निदाने',
+  noImageSelected: 'प्रतिमा निवडलेली नाही',
+  captureImage: 'फोटो काढा',
+  uploadImage: 'प्रतिमा अपलोड करा',
+  detectDisease: 'रोग ओळखा',
+  runningAiModel: 'एआय मॉडेल चालू आहे...',
+  cameraPermissionRequired: 'कॅमेरा परवानगी आवश्यक',
+  cameraPermissionMessage: 'लाइव्ह रोग निदानासाठी KrishigatiAI ला कॅमेऱ्याची परवानगी आवश्यक आहे.',
+  grantPermission: 'परवानगी द्या',
+  noCameraDevice: 'कॅमेरा उपलब्ध नाही',
+  failedInitializeModel: 'एआय मॉडेल सुरू करता आले नाही.',
+  inferenceFailed: 'निदान अयशस्वी झाले.',
+  error: 'त्रुटी',
+  permissionDenied: 'परवानगी नाकारली',
+  screenshotCaptured: 'स्क्रीनशॉट घेतला',
+  screenshotSaved: 'स्क्रीनशॉट येथे जतन केला:',
+  failedScreenshot: 'स्क्रीनशॉट घेता आला नाही',
+};
+
+const diseaseNames: Record<string, string> = {
+  Healthy: 'निरोगी',
+  'Early Blight': 'लवकर करपा',
+  'Late Blight': 'उशिरा करपा',
+  'Leaf Miner': 'पान पोखरणारी कीड',
+  'Leaf Mold': 'पानावरील बुरशी',
+  'Mosaic Virus': 'मोझेक विषाणू',
+  Septoria: 'सेप्टोरिया',
+  'Spider Mites': 'कोळी कीड',
+  'Yellow Leaf Curl Virus': 'पिवळा पान गुंडाळी विषाणू',
+};
+
+interface LanguageContextValue {
+  language: Language;
+  setLanguage: (language: Language) => void;
+  toggleLanguage: () => void;
+  t: (key: TranslationKey) => string;
+  diseaseName: (name: string) => string;
+}
+
+const LanguageContext = createContext<LanguageContextValue | undefined>(undefined);
+const LANGUAGE_FILE = `${RNFS.DocumentDirectoryPath}/krishimuni-language.txt`;
+
+export const LanguageProvider: React.FC<PropsWithChildren> = ({ children }) => {
+  const [language, setLanguageState] = useState<Language>('en');
+
+  useEffect(() => {
+    RNFS.readFile(LANGUAGE_FILE, 'utf8')
+      .then(savedLanguage => {
+        if (savedLanguage === 'en' || savedLanguage === 'mr') {
+          setLanguageState(savedLanguage);
+        }
+      })
+      .catch(() => {
+        // The first launch has no saved language yet.
+      });
+  }, []);
+
+  const setLanguage = useCallback((nextLanguage: Language) => {
+    setLanguageState(nextLanguage);
+    RNFS.writeFile(LANGUAGE_FILE, nextLanguage, 'utf8').catch(() => {
+      // Language selection still works if local storage is unavailable.
+    });
+  }, []);
+
+  const toggleLanguage = useCallback(() => {
+    setLanguage(language === 'en' ? 'mr' : 'en');
+  }, [language, setLanguage]);
+
+  const value = useMemo<LanguageContextValue>(() => ({
+    language,
+    setLanguage,
+    toggleLanguage,
+    t: (key: TranslationKey) => language === 'mr' ? marathi[key] : english[key],
+    diseaseName: (name: string) => language === 'mr' ? diseaseNames[name] ?? name : name,
+  }), [language, setLanguage, toggleLanguage]);
+
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+};
+
+export const useLanguage = (): LanguageContextValue => {
+  const context = useContext(LanguageContext);
+  if (context == null) {
+    throw new Error('useLanguage must be used inside LanguageProvider');
+  }
+  return context;
+};
+
+export type { TranslationKey };

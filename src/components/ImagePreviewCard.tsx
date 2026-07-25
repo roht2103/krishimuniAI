@@ -4,6 +4,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 import { colors } from '../theme/colors';
 import { Detection } from '../models/Detection';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface ImagePreviewCardProps {
   imageUri: string | null;
@@ -17,6 +18,7 @@ const getBoxColor = (classId: number) => {
 };
 
 export const ImagePreviewCard: React.FC<ImagePreviewCardProps> = ({ imageUri, detections = [] }) => {
+  const { diseaseName, t } = useLanguage();
   const [layout, setLayout] = useState({ width: 0, height: 0 });
 
   const onLayout = (event: LayoutChangeEvent) => {
@@ -64,7 +66,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewCardProps> = ({ imageUri, de
                       fontSize="14"
                       fontWeight="bold"
                     >
-                      {`${det.className} ${(det.confidence * 100).toFixed(1)}%`}
+                      {`${diseaseName(det.className)} ${(det.confidence * 100).toFixed(1)}%`}
                     </SvgText>
                   </React.Fragment>
                 );
@@ -75,7 +77,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewCardProps> = ({ imageUri, de
       ) : (
         <View style={styles.placeholderContainer}>
           <Icon name="leaf" size={60} color={colors.subText} />
-          <Text style={styles.placeholderText}>No image selected</Text>
+          <Text style={styles.placeholderText}>{t('noImageSelected')}</Text>
         </View>
       )}
     </View>

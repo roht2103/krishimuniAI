@@ -1,21 +1,24 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface PermissionViewProps {
   onRequestPermission: () => void;
 }
 
 export const PermissionView: React.FC<PermissionViewProps> = ({ onRequestPermission }) => {
+  const { t } = useLanguage();
+
   return (
     <View style={styles.container}>
       <Icon name="camera-off" size={100} color="#9E9E9E" />
-      <Text style={styles.title}>Camera Permission Required</Text>
+      <Text style={styles.title}>{t('cameraPermissionRequired')}</Text>
       <Text style={styles.message}>
-        KrishigatiAI needs access to your camera for live disease detection.
+        {t('cameraPermissionMessage')}
       </Text>
       <TouchableOpacity style={styles.button} onPress={onRequestPermission}>
-        <Text style={styles.buttonText}>Grant Permission</Text>
+        <Text style={styles.buttonText}>{t('grantPermission')}</Text>
       </TouchableOpacity>
     </View>
   );

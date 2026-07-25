@@ -10,15 +10,31 @@ import { StatusCard } from '../components/StatusCard';
 import { RowInfoCard } from '../components/RowInfoCard';
 import { ControlBar } from '../components/ControlBar';
 import { PermissionView } from '../components/PermissionView';
+import { LanguageToggle } from '../components/LanguageToggle';
+import { useTFLiteDetector } from '../hooks/useTFLiteDetector';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export const LiveDetectionScreen = () => {
+  const { t, diseaseName } = useLanguage();
   const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
   const [isCameraReady, setIsCameraReady] = useState<boolean>(false);
-  const [isDetecting, setIsDetecting] = useState<boolean>(false);
   const [flashEnabled, setFlashEnabled] = useState<boolean>(false);
-  
+
   const photoOutput = usePhotoOutput();
+  const {
+    isReady: isTFLiteReady,
+    isDetecting,
+    detections,
+    frameOutput,
+    setDetecting,
+  } = useTFLiteDetector();
+  const leftDetections = detections.filter(detection => detection.x < 0.5);
+  const rightDetections = detections.filter(detection => detection.x >= 0.5);
+  const leftDetection = leftDetections[0];
+  const rightDetection = rightDetections[0];
+  const leftHealthyLeaves = leftDetections.filter(detection => detection.className === 'Healthy').length;
+  const rightHealthyLeaves = rightDetections.filter(detection => detection.className === 'Healthy').length;
 
   useEffect(() => {
     checkPermission();
@@ -38,21 +54,21 @@ export const LiveDetectionScreen = () => {
       setHasPermission(true);
       setIsCameraReady(true);
     } else {
-      Alert.alert('Permission Denied', 'Camera permission is required to use this feature.');
+      Alert.alert(t('permissionDenied'), t('cameraPermissionRequired'));
     }
   };
 
   const handleToggleDetection = () => {
-    setIsDetecting(!isDetecting);
+    setDetecting(!isDetecting);
   };
 
   const handleCaptureScreenshot = async () => {
     if (photoOutput) {
       const photoPath = await CameraService.capturePhoto(photoOutput, flashEnabled);
       if (photoPath) {
-        Alert.alert('Screenshot Captured', `Saved at: ${photoPath}`);
+        Alert.alert(t('screenshotCaptured'), `${t('screenshotSaved')} ${photoPath}`);
       } else {
-        Alert.alert('Error', 'Failed to capture screenshot');
+        Alert.alert(t('error'), t('failedScreenshot'));
       }
     }
   };
@@ -68,51 +84,71 @@ export const LiveDetectionScreen = () => {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.cameraContainer}>
-        <CameraPreview isActive={true} photoOutput={photoOutput} flashEnabled={flashEnabled} />
-        
-        <DetectionOverlay isDetecting={isDetecting} />
-        
+        <CameraPreview
+          isActive={isCameraReady}
+          photoOutput={photoOutput}
+          flashEnabled={flashEnabled}
+          frameOutput={frameOutput}
+        />
+
+        {/* Always show the partition line overlay */}
+        <DetectionOverlay isDetecting={isDetecting} detections={detections} />
+
         {/* Top UI Elements */}
-        <TouchableOpacity 
-          style={styles.backButton} 
+        <TouchableOpacity
+          style={styles.backButton}
           onPress={() => navigation.goBack()}
         >
           <Icon name="arrow-left" size={28} color="#FFFFFF" />
         </TouchableOpacity>
 
-        <StatusCard cameraReady={isCameraReady} isDetecting={isDetecting} />
+        <View style={styles.languageToggle}>
+          <LanguageToggle />
+        </View>
 
-        {/* Dummy Data for Left Row */}
-        <RowInfoCard 
-          title="LEFT ROW"
-          position="left"
-          disease="Early Blight"
-          confidence="95%"
-          severity="Severe"
-          dosage="80%"
-          healthyLeaves={4}
-          infectedLeaves={9}
-        />
-
-        {/* Dummy Data for Right Row */}
-        <RowInfoCard 
-          title="RIGHT ROW"
-          position="right"
-          disease="Septoria"
-          confidence="91%"
-          severity="Mild"
-          dosage="20%"
-          healthyLeaves={10}
-          infectedLeaves={2}
-        />
-
-        <ControlBar 
+        <StatusCard
+          cameraReady={isCameraReady}
+          modelReady={isTFLiteReady}
           isDetecting={isDetecting}
+        />
+
+        {/* Left Row Info */}
+        <RowInfoCard
+          title={t('leftRow')}
+          position="left"
+          disease={leftDetection ? diseaseName(leftDetection.className) : t('scanning')}
+          confidence={leftDetection ? `${Math.round(leftDetection.confidence * 100)}%` : '--'}
+          severity={t('na')}
+          dosage={t('na')}
+          healthyLeaves={leftHealthyLeaves}
+          infectedLeaves={leftDetections.length - leftHealthyLeaves}
+        />
+
+        {/* Right Row Info */}
+        <RowInfoCard
+          title={t('rightRow')}
+          position="right"
+          disease={rightDetection ? diseaseName(rightDetection.className) : t('scanning')}
+          confidence={rightDetection ? `${Math.round(rightDetection.confidence * 100)}%` : '--'}
+          severity={t('na')}
+          dosage={t('na')}
+          healthyLeaves={rightHealthyLeaves}
+          infectedLeaves={rightDetections.length - rightHealthyLeaves}
+        />
+
+        <ControlBar
+          isDetecting={isDetecting}
+          modelReady={isTFLiteReady}
           flashEnabled={flashEnabled}
           onToggleDetection={handleToggleDetection}
           onCaptureScreenshot={handleCaptureScreenshot}
           onToggleFlash={handleToggleFlash}
         />
+        {/* Debug overlay */}
+        {/* <View style={styles.debugOverlay}>
+          <Text style={styles.debugText}>{debugInfo}</Text>
+        </View> */}
+
       </View>
     </SafeAreaView>
   );
@@ -139,5 +175,26 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 20,
+  },
+  languageToggle: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    zIndex: 20,
+  },
+  debugOverlay: {
+    position: 'absolute',
+    bottom: 90,
+    left: 10,
+    right: 10,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    padding: 8,
+    borderRadius: 8,
+    zIndex: 50,
+  },
+  debugText: {
+    color: '#0f0',
+    fontSize: 10,
+    fontFamily: 'monospace',
   },
 });
