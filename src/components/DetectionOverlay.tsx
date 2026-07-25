@@ -2,6 +2,7 @@ import React from 'react';
 import { View, StyleSheet, Text } from 'react-native';
 
 import { Detection } from '../utils/tflitePostprocess';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface DetectionOverlayProps {
   isDetecting: boolean;
@@ -9,6 +10,8 @@ interface DetectionOverlayProps {
 }
 
 export const DetectionOverlay: React.FC<DetectionOverlayProps> = ({ isDetecting, detections }) => {
+  const { t, diseaseName } = useLanguage();
+
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {isDetecting && detections?.map((detection, index) => {
@@ -24,7 +27,7 @@ export const DetectionOverlay: React.FC<DetectionOverlayProps> = ({ isDetecting,
           >
             <View style={styles.boxLabel}>
               <Text style={styles.boxLabelText} numberOfLines={1}>
-                {`${detection.className} ${Math.round(detection.confidence * 100)}%`}
+                {`${diseaseName(detection.className)} ${Math.round(detection.confidence * 100)}%`}
               </Text>
             </View>
           </View>
@@ -38,8 +41,8 @@ export const DetectionOverlay: React.FC<DetectionOverlayProps> = ({ isDetecting,
       <View style={styles.crosshairVertical} />
       <View style={styles.crosshairHorizontal} />
 
-      <Text style={[styles.roiLabel, { left: '25%', transform: [{ translateX: -40 }] }]}>LEFT ROW</Text>
-      <Text style={[styles.roiLabel, { left: '75%', transform: [{ translateX: -45 }] }]}>RIGHT ROW</Text>
+      <Text style={[styles.roiLabel, styles.leftRowLabel]}>{t('leftRow')}</Text>
+      <Text style={[styles.roiLabel, styles.rightRowLabel]}>{t('rightRow')}</Text>
     </View>
   );
 };
@@ -60,6 +63,14 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     overflow: 'hidden',
     letterSpacing: 1,
+  },
+  leftRowLabel: {
+    left: '25%',
+    transform: [{ translateX: -40 }],
+  },
+  rightRowLabel: {
+    left: '75%',
+    transform: [{ translateX: -45 }],
   },
   boundingBox: {
     position: 'absolute',

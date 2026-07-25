@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 import { Camera, useCameraDevice } from 'react-native-vision-camera';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface CameraPreviewProps {
   isActive: boolean;
@@ -12,6 +13,7 @@ interface CameraPreviewProps {
 const CameraPreviewComponent: React.FC<CameraPreviewProps> = ({ isActive, photoOutput, flashEnabled, frameOutput }) => {
   const device = useCameraDevice('back');
   const [isPreviewActive, setIsPreviewActive] = useState(false);
+  const { t } = useLanguage();
 
   // Keep the output list stable while the screen updates its overlays. A new
   // array on every render can make VisionCamera tear down/reconfigure the
@@ -26,7 +28,7 @@ const CameraPreviewComponent: React.FC<CameraPreviewProps> = ({ isActive, photoO
   if (!device) {
     return (
       <View style={styles.errorContainer}>
-        <Text style={styles.errorText}>No Camera Device Found</Text>
+        <Text style={styles.errorText}>{t('noCameraDevice')}</Text>
       </View>
     );
   }

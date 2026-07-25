@@ -3,6 +3,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { Provider as PaperProvider } from 'react-native-paper';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { preloadTfliteModel } from './src/hooks/useTFLiteDetector';
+import { LanguageProvider } from './src/i18n/LanguageContext';
 
 function App() {
   useEffect(() => {
@@ -14,11 +15,13 @@ function App() {
   }, []);
 
   return (
-    <PaperProvider>
-      <NavigationContainer>
-        <AppNavigator />
-      </NavigationContainer>
-    </PaperProvider>
+    <LanguageProvider>
+      <PaperProvider>
+        <NavigationContainer>
+          <AppNavigator />
+        </NavigationContainer>
+      </PaperProvider>
+    </LanguageProvider>
   );
 }
 

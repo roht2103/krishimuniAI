@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { Snackbar } from 'react-native-paper';
 import { colors } from '../theme/colors';
@@ -9,8 +9,10 @@ import { LoadingDialog } from '../components/LoadingDialog';
 import { ImagePickerService } from '../services/ImagePickerService';
 import { OnnxInferenceService } from '../services/OnnxInferenceService';
 import { Detection } from '../models/Detection';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export const ImageDetectionScreen = () => {
+  const { t } = useLanguage();
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [detections, setDetections] = useState<Detection[]>([]);
   const [inferenceTime, setInferenceTime] = useState<number>(0);
@@ -20,17 +22,17 @@ export const ImageDetectionScreen = () => {
   const [snackbarVisible, setSnackbarVisible] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState('');
 
-  // Initialize model on mount to avoid delay later
-  useEffect(() => {
-    OnnxInferenceService.initialize().catch(err => {
-      showError("Failed to initialize AI model.");
-    });
-  }, []);
-
-  const showError = (msg: string) => {
+  const showError = useCallback((msg: string) => {
     setSnackbarMessage(msg);
     setSnackbarVisible(true);
-  };
+  }, []);
+
+  // Initialize model on mount to avoid delay later
+  useEffect(() => {
+    OnnxInferenceService.initialize().catch(() => {
+      showError(t('failedInitializeModel'));
+    });
+  }, [showError, t]);
 
   const resetResults = () => {
     setDetections([]);
@@ -67,7 +69,7 @@ export const ImageDetectionScreen = () => {
       setInferenceTime(result.inferenceTime);
     } catch (err) {
       console.error(err);
-      showError("Inference failed.");
+      showError(t('inferenceFailed'));
     } finally {
       setIsDetecting(false);
     }
@@ -83,7 +85,7 @@ export const ImageDetectionScreen = () => {
         {/* Action Buttons (Capture/Upload) */}
         <View style={styles.actionRow}>
           <ActionButton
-            label="Capture Image"
+            label={t('captureImage')}
             iconName="camera"
             onPress={handleCapture}
             variant="secondary"
@@ -91,7 +93,7 @@ export const ImageDetectionScreen = () => {
             disabled={isDetecting}
           />
           <ActionButton
-            label="Upload Image"
+            label={t('uploadImage')}
             iconName="image-multiple"
             onPress={handleUpload}
             variant="secondary"
@@ -112,7 +114,7 @@ export const ImageDetectionScreen = () => {
       {/* Fixed Bottom Button */}
       <View style={styles.bottomContainer}>
         <ActionButton
-          label="Detect Disease"
+          label={t('detectDisease')}
           onPress={handleDetectDisease}
           disabled={!imageUri || isDetecting}
           variant="primary"
@@ -160,4 +162,3 @@ const styles = StyleSheet.create({
     backgroundColor: '#333',
   },
 });
-

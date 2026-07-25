@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { colors } from '../theme/colors';
 import { Detection } from '../models/Detection';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface ResultCardProps {
   detections: Detection[];
@@ -10,11 +11,13 @@ interface ResultCardProps {
 }
 
 export const ResultCard: React.FC<ResultCardProps> = ({ detections, inferenceTime, hasAttempted }) => {
+  const { t, diseaseName } = useLanguage();
+
   if (!hasAttempted) {
     return (
       <View style={styles.card}>
-        <Text style={styles.title}>Detection Result</Text>
-        <Text style={styles.noDetectionText}>No detection performed</Text>
+        <Text style={styles.title}>{t('detectionResult')}</Text>
+        <Text style={styles.noDetectionText}>{t('noDetectionPerformed')}</Text>
       </View>
     );
   }
@@ -25,26 +28,26 @@ export const ResultCard: React.FC<ResultCardProps> = ({ detections, inferenceTim
 
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>Detection Result</Text>
+      <Text style={styles.title}>{t('detectionResult')}</Text>
       
       <View style={styles.resultsContainer}>
         {/* Dynamic Detected Diseases List */}
-        <Text style={styles.sectionHeader}>Detected Diseases</Text>
+        <Text style={styles.sectionHeader}>{t('detectedDiseases')}</Text>
         {uniqueClasses.length > 0 ? (
           uniqueClasses.map((className, idx) => {
             // Find highest confidence for this class
             const bestConf = Math.max(...detections.filter(d => d.className === className).map(d => d.confidence));
-            return <ResultRow key={idx} label={className} value={`${(bestConf * 100).toFixed(1)}%`} />;
+            return <ResultRow key={idx} label={diseaseName(className)} value={`${(bestConf * 100).toFixed(1)}%`} />;
           })
         ) : (
-          <ResultRow label="Healthy / No Disease" value="N/A" />
+          <ResultRow label={t('healthyNoDisease')} value={t('na')} />
         )}
         
         <View style={styles.divider} />
         
         {/* Static Metrics */}
-        <ResultRow label="Inference Time" value={`${inferenceTime} ms`} />
-        <ResultRow label="Total Detections" value={`${detections.length}`} />
+        <ResultRow label={t('inferenceTime')} value={`${inferenceTime} ms`} />
+        <ResultRow label={t('totalDetections')} value={`${detections.length}`} />
       </View>
     </View>
   );

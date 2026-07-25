@@ -10,9 +10,12 @@ import { StatusCard } from '../components/StatusCard';
 import { RowInfoCard } from '../components/RowInfoCard';
 import { ControlBar } from '../components/ControlBar';
 import { PermissionView } from '../components/PermissionView';
+import { LanguageToggle } from '../components/LanguageToggle';
 import { useTFLiteDetector } from '../hooks/useTFLiteDetector';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export const LiveDetectionScreen = () => {
+  const { t, diseaseName } = useLanguage();
   const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
   const [isCameraReady, setIsCameraReady] = useState<boolean>(false);
@@ -51,7 +54,7 @@ export const LiveDetectionScreen = () => {
       setHasPermission(true);
       setIsCameraReady(true);
     } else {
-      Alert.alert('Permission Denied', 'Camera permission is required to use this feature.');
+      Alert.alert(t('permissionDenied'), t('cameraPermissionRequired'));
     }
   };
 
@@ -63,9 +66,9 @@ export const LiveDetectionScreen = () => {
     if (photoOutput) {
       const photoPath = await CameraService.capturePhoto(photoOutput, flashEnabled);
       if (photoPath) {
-        Alert.alert('Screenshot Captured', `Saved at: ${photoPath}`);
+        Alert.alert(t('screenshotCaptured'), `${t('screenshotSaved')} ${photoPath}`);
       } else {
-        Alert.alert('Error', 'Failed to capture screenshot');
+        Alert.alert(t('error'), t('failedScreenshot'));
       }
     }
   };
@@ -99,6 +102,10 @@ export const LiveDetectionScreen = () => {
           <Icon name="arrow-left" size={28} color="#FFFFFF" />
         </TouchableOpacity>
 
+        <View style={styles.languageToggle}>
+          <LanguageToggle />
+        </View>
+
         <StatusCard
           cameraReady={isCameraReady}
           modelReady={isTFLiteReady}
@@ -107,24 +114,24 @@ export const LiveDetectionScreen = () => {
 
         {/* Left Row Info */}
         <RowInfoCard
-          title="LEFT ROW"
+          title={t('leftRow')}
           position="left"
-          disease={leftDetection?.className ?? 'Scanning...'}
+          disease={leftDetection ? diseaseName(leftDetection.className) : t('scanning')}
           confidence={leftDetection ? `${Math.round(leftDetection.confidence * 100)}%` : '--'}
-          severity="N/A"
-          dosage="N/A"
+          severity={t('na')}
+          dosage={t('na')}
           healthyLeaves={leftHealthyLeaves}
           infectedLeaves={leftDetections.length - leftHealthyLeaves}
         />
 
         {/* Right Row Info */}
         <RowInfoCard
-          title="RIGHT ROW"
+          title={t('rightRow')}
           position="right"
-          disease={rightDetection?.className ?? 'Scanning...'}
+          disease={rightDetection ? diseaseName(rightDetection.className) : t('scanning')}
           confidence={rightDetection ? `${Math.round(rightDetection.confidence * 100)}%` : '--'}
-          severity="N/A"
-          dosage="N/A"
+          severity={t('na')}
+          dosage={t('na')}
           healthyLeaves={rightHealthyLeaves}
           infectedLeaves={rightDetections.length - rightHealthyLeaves}
         />
@@ -167,6 +174,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 20,
+  },
+  languageToggle: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
     zIndex: 20,
   },
   debugOverlay: {

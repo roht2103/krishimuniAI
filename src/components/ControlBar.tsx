@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface ControlBarProps {
   isDetecting: boolean;
@@ -19,6 +20,8 @@ export const ControlBar: React.FC<ControlBarProps> = ({
   onCaptureScreenshot,
   onToggleFlash,
 }) => {
+  const { t } = useLanguage();
+
   return (
     <View style={styles.container}>
       <TouchableOpacity style={styles.iconButton} onPress={onToggleFlash}>
@@ -39,7 +42,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         disabled={!modelReady && !isDetecting}
       >
         <Text style={styles.mainButtonText}>
-          {isDetecting ? "Stop Detection" : modelReady ? "Start Detection" : "Loading Model..."}
+          {isDetecting ? t('stopDetection') : modelReady ? t('startDetection') : t('loadingModel')}
         </Text>
       </TouchableOpacity>
 
