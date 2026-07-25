@@ -80,6 +80,7 @@ const MODEL_HEIGHT = 640;
 // This is the camera analysis resolution, not the model input resolution.
 // The frame is still resized to 640x640 below.
 const FRAME_RESOLUTION = { width: 640, height: 480 };
+type WorkletDetection = Pick<Detection, 'classId' | 'confidence' | 'x' | 'y' | 'w' | 'h'>;
 
 export const useTFLiteDetector = () => {
   const [detections, setDetections] = useState<Detection[]>([]);
@@ -154,10 +155,8 @@ export const useTFLiteDetector = () => {
   }, [tensorflow]);
 
   const onResultsFromWorklet = useCallback((
-    topClassId: number,
-    topConf: number,
-    secondClassId: number,
-    secondConf: number,
+    leftResult: WorkletDetection | null,
+    rightResult: WorkletDetection | null,
     totalDets: number,
     inferenceMs: number,
     resizeMs: number,
@@ -165,30 +164,24 @@ export const useTFLiteDetector = () => {
   ) => {
     const nextDetections: Detection[] = [];
 
-    const safeTopConf = Math.max(0, Math.min(1, topConf));
-    const safeSecondConf = Math.max(0, Math.min(1, secondConf));
-    if (topClassId >= 0 && safeTopConf >= CONF_THRESHOLD) {
+    const appendResult = (result: WorkletDetection | null) => {
+      if (result == null || result.classId < 0 || result.classId >= CLASS_NAMES.length) return;
+      const confidence = Math.max(0, Math.min(1, result.confidence));
+      if (confidence < CONF_THRESHOLD) return;
       nextDetections.push({
-        classId: topClassId,
-        className: CLASS_NAMES[topClassId],
-        confidence: safeTopConf,
-        x: 0.5,
-        y: 0.5,
-        w: 0.3,
-        h: 0.3,
+        classId: result.classId,
+        className: CLASS_NAMES[result.classId],
+        confidence,
+        x: result.x,
+        y: result.y,
+        w: result.w,
+        h: result.h,
       });
-    }
-    if (secondClassId >= 0 && safeSecondConf >= CONF_THRESHOLD) {
-      nextDetections.push({
-        classId: secondClassId,
-        className: CLASS_NAMES[secondClassId],
-        confidence: safeSecondConf,
-        x: 0.5,
-        y: 0.5,
-        w: 0.3,
-        h: 0.3,
-      });
-    }
+    };
+
+    // Results are already ordered as [left, right] by the frame worklet.
+    appendResult(leftResult);
+    appendResult(rightResult);
 
     setDetections(nextDetections);
     setDebugInfo(debugMessage);
@@ -225,7 +218,7 @@ export const useTFLiteDetector = () => {
 
     try {
       if (!frame.hasPixelBuffer) {
-        runOnJS(onResultsFromWorklet)(-1, 0, -1, 0, 0, 0, 0, 'Camera frame has no pixel buffer');
+        runOnJS(onResultsFromWorklet)(null, null, 0, 0, 0, 'Camera frame has no pixel buffer');
         return;
       }
 
@@ -250,7 +243,7 @@ export const useTFLiteDetector = () => {
         // one-channel RGB image (which causes very confident false positives).
         const planes = frame.getPlanes();
         if (planes.length < 2) {
-          runOnJS(onResultsFromWorklet)(-1, 0, -1, 0, 0, 0, 0, 'Camera returned incomplete YUV planes');
+          runOnJS(onResultsFromWorklet)(null, null, 0, 0, 0, 'Camera returned incomplete YUV planes');
           return;
         }
         yPlane = new Uint8Array(planes[0].getPixelBuffer());
@@ -272,7 +265,7 @@ export const useTFLiteDetector = () => {
         pixels = new Uint8Array(frame.getPixelBuffer());
         const actualSize = pixels.byteLength;
         if (actualSize < sourceWidth * sourceHeight) {
-          runOnJS(onResultsFromWorklet)(-1, 0, -1, 0, 0, 0, 0, `Buffer too small: w=${sourceWidth}, h=${sourceHeight}, bytes=${actualSize}`);
+          runOnJS(onResultsFromWorklet)(null, null, 0, 0, 0, `Buffer too small: w=${sourceWidth}, h=${sourceHeight}, bytes=${actualSize}`);
           return;
         }
         if (actualSize >= sourceWidth * sourceHeight * 4) channels = 4;
@@ -363,7 +356,7 @@ export const useTFLiteDetector = () => {
         if (now - lastNoLeafReport.value >= 2000) {
           lastNoLeafReport.value = now;
           runOnJS(onResultsFromWorklet)(
-            -1, 0, -1, 0, 0, 0, 0,
+            null, null, 0, 0, 0,
             `No leaf area detected (${Math.round(vegetationRatio * 100)}% vegetation, cluster ${largestVegetationCluster})`,
           );
         }
@@ -429,7 +422,7 @@ export const useTFLiteDetector = () => {
       const inferenceMs = Date.now() - inferenceStart;
 
       if (outputs.length === 0) {
-        runOnJS(onResultsFromWorklet)(-1, 0, -1, 0, 0, inferenceMs, resizeMs, 'Model returned no output tensors');
+        runOnJS(onResultsFromWorklet)(null, null, 0, inferenceMs, resizeMs, 'Model returned no output tensors');
         return;
       }
 
@@ -480,7 +473,11 @@ export const useTFLiteDetector = () => {
         const h = rawH / scale;
         if (!Number.isFinite(x) || !Number.isFinite(y) || w < 0.02 || h < 0.02 || w > 1.2 || h > 1.2) continue;
 
-        const candidate = { classId, confidence, x, y, w, h };
+        // Frame coordinates must match the displayed preview. VisionCamera
+        // reports when the pixel buffer is presented mirrored, so compensate
+        // before assigning a detection to the left or right row.
+        const displayX = frame.isMirrored ? 1 - x : x;
+        const candidate = { classId, confidence, x: displayX, y, w, h };
         if (candidates.length < MAX_CANDIDATES) {
           candidates.push(candidate);
         } else {
@@ -510,15 +507,23 @@ export const useTFLiteDetector = () => {
           }
         }
         if (keep) selected.push(candidate);
-        if (selected.length === 2) break;
       }
 
-      const top = selected[0];
-      const second = selected[1];
-      const topClassId = top?.classId ?? -1;
-      const topConf = top?.confidence ?? 0;
-      const secondClassId = second?.classId ?? -1;
-      const secondConf = second?.confidence ?? 0;
+      // Pick independently by the horizontal center of each box. Sorting by
+      // confidence alone was the source of left/right labels being swapped.
+      let leftCandidate: (typeof candidates)[number] | undefined;
+      let rightCandidate: (typeof candidates)[number] | undefined;
+      for (const candidate of selected) {
+        if (candidate.x < 0.5) {
+          if (leftCandidate == null || candidate.confidence > leftCandidate.confidence) {
+            leftCandidate = candidate;
+          }
+        } else if (rightCandidate == null || candidate.confidence > rightCandidate.confidence) {
+          rightCandidate = candidate;
+        }
+      }
+      const leftResult: WorkletDetection | null = leftCandidate == null ? null : { ...leftCandidate };
+      const rightResult: WorkletDetection | null = rightCandidate == null ? null : { ...rightCandidate };
       const totalDets = candidates.length;
 
       const debugMessage =
@@ -526,14 +531,15 @@ export const useTFLiteDetector = () => {
         + `Tensor: ${output.length} | Layout: ${shapeIsChannelFirst ? 'channels-first' : 'anchors-first'} | Anchors: ${anchors}\n`
         + `Vegetation: ${Math.round(vegetationRatio * 100)}%\n`
         + `Resize: ${resizeMs}ms | Infer: ${inferenceMs}ms | Dets: ${totalDets}\n`
-        + (topClassId >= 0
-          ? `#1: ${CLASS_NAMES[topClassId]} ${(topConf * 100).toFixed(1)}%`
-          : 'No detections');
+        + (leftCandidate != null
+          ? `L: ${CLASS_NAMES[leftCandidate.classId]} ${(leftCandidate.confidence * 100).toFixed(1)}%`
+          : 'L: none')
+        + (rightCandidate != null
+          ? ` | R: ${CLASS_NAMES[rightCandidate.classId]} ${(rightCandidate.confidence * 100).toFixed(1)}%`
+          : ' | R: none');
       runOnJS(onResultsFromWorklet)(
-        topClassId,
-        topConf,
-        secondClassId,
-        secondConf,
+        leftResult,
+        rightResult,
         totalDets,
         inferenceMs,
         resizeMs,
@@ -541,7 +547,7 @@ export const useTFLiteDetector = () => {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      runOnJS(onResultsFromWorklet)(-1, 0, -1, 0, 0, 0, 0, `Frame processing error: ${message}`);
+      runOnJS(onResultsFromWorklet)(null, null, 0, 0, 0, `Frame processing error: ${message}`);
     } finally {
       isProcessing.value = false;
       frame.dispose();

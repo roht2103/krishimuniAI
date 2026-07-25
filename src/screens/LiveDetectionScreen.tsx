@@ -27,6 +27,8 @@ export const LiveDetectionScreen = () => {
     setDetecting,
     debugInfo,
   } = useTFLiteDetector();
+  const leftDetection = detections.find(detection => detection.x < 0.5);
+  const rightDetection = detections.find(detection => detection.x >= 0.5);
 
   useEffect(() => {
     checkPermission();
@@ -104,24 +106,24 @@ export const LiveDetectionScreen = () => {
         <RowInfoCard
           title="LEFT ROW"
           position="left"
-          disease={detections.length > 0 ? detections[0].className : 'Scanning...'}
-          confidence={detections.length > 0 ? `${Math.round(detections[0].confidence * 100)}%` : '--'}
+          disease={leftDetection?.className ?? 'Scanning...'}
+          confidence={leftDetection ? `${Math.round(leftDetection.confidence * 100)}%` : '--'}
           severity="N/A"
           dosage="N/A"
           healthyLeaves={0}
-          infectedLeaves={detections.length > 0 ? 1 : 0}
+          infectedLeaves={leftDetection ? 1 : 0}
         />
 
         {/* Right Row Info */}
         <RowInfoCard
           title="RIGHT ROW"
           position="right"
-          disease={detections.length > 1 ? detections[1].className : 'Scanning...'}
-          confidence={detections.length > 1 ? `${Math.round(detections[1].confidence * 100)}%` : '--'}
+          disease={rightDetection?.className ?? 'Scanning...'}
+          confidence={rightDetection ? `${Math.round(rightDetection.confidence * 100)}%` : '--'}
           severity="N/A"
           dosage="N/A"
           healthyLeaves={0}
-          infectedLeaves={detections.length > 1 ? 1 : 0}
+          infectedLeaves={rightDetection ? 1 : 0}
         />
 
         <ControlBar
