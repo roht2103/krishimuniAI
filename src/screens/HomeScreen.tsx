@@ -1,13 +1,30 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, SafeAreaView } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, SafeAreaView, Alert } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { FeatureCard } from '../components/FeatureCard';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { colors } from '../theme/colors';
 import { useLanguage } from '../i18n/LanguageContext';
+import { CropId } from '../constants/crops';
 
 export const HomeScreen = ({ navigation }: any) => {
   const { t } = useLanguage();
+
+  const selectCropAndNavigate = (screenName: string) => {
+    const navigateWithCrop = (crop: CropId) => {
+      navigation.navigate(screenName, { crop });
+    };
+
+    Alert.alert(
+      t('selectCropTitle'),
+      t('selectCropMessage'),
+      [
+        { text: t('tomato'), onPress: () => navigateWithCrop('tomato') },
+        { text: t('banana'), onPress: () => navigateWithCrop('banana') },
+        { text: t('cancel'), style: 'cancel' },
+      ],
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -30,7 +47,7 @@ export const HomeScreen = ({ navigation }: any) => {
           description={t('diseaseDescription')}
           iconName="camera"
           buttonText={t('startDetection')}
-          onPress={() => navigation.navigate('ImageDetection')}
+          onPress={() => selectCropAndNavigate('ImageDetection')}
         />
 
         <FeatureCard
@@ -38,7 +55,7 @@ export const HomeScreen = ({ navigation }: any) => {
           description={t('liveDescription')}
           iconName="tractor"
           buttonText={t('startLiveDetection')}
-          onPress={() => navigation.navigate('LiveDetection')}
+          onPress={() => selectCropAndNavigate('LiveDetection')}
         />
 
         {/* Footer Section */}

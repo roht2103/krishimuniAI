@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, SafeAreaView, Alert, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, SafeAreaView, Alert, TouchableOpacity, Text } from 'react-native';
 import { usePhotoOutput } from 'react-native-vision-camera';
 import { useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -13,9 +13,12 @@ import { PermissionView } from '../components/PermissionView';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { useTFLiteDetector } from '../hooks/useTFLiteDetector';
 import { useLanguage } from '../i18n/LanguageContext';
+import { CropId, getCropConfig } from '../constants/crops';
 
-export const LiveDetectionScreen = () => {
+export const LiveDetectionScreen = ({ route }: any) => {
   const { t, diseaseName } = useLanguage();
+  const cropId: CropId = route?.params?.crop ?? 'tomato';
+  const crop = getCropConfig(cropId);
   const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
   const [isCameraReady, setIsCameraReady] = useState<boolean>(false);
@@ -28,7 +31,7 @@ export const LiveDetectionScreen = () => {
     detections,
     frameOutput,
     setDetecting,
-  } = useTFLiteDetector();
+  } = useTFLiteDetector(cropId);
   const leftDetections = detections.filter(detection => detection.x < 0.5);
   const rightDetections = detections.filter(detection => detection.x >= 0.5);
   const leftDetection = leftDetections[0];
@@ -106,6 +109,10 @@ export const LiveDetectionScreen = () => {
           <LanguageToggle />
         </View>
 
+        <View style={styles.cropBadge}>
+          <Text style={styles.cropBadgeText}>{`${t('selectedCrop')}: ${crop.label}`}</Text>
+        </View>
+
         <StatusCard
           cameraReady={isCameraReady}
           modelReady={isTFLiteReady}
@@ -181,6 +188,20 @@ const styles = StyleSheet.create({
     top: 16,
     right: 16,
     zIndex: 20,
+  },
+  cropBadge: {
+    position: 'absolute',
+    top: 68,
+    left: 16,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    zIndex: 20,
+  },
+  cropBadgeText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   debugOverlay: {
     position: 'absolute',

@@ -48,11 +48,48 @@ export class ImageUtils {
   }
 
   /**
+   * Builds an interleaved RGB tensor for TFLite models that expect NHWC input.
+   */
+  static async preprocessTflite(imageUri: string): Promise<Float32Array> {
+    const resizedImage = await ImageResizer.createResizedImage(
+      imageUri,
+      640,
+      640,
+      'JPEG',
+      100,
+      0,
+      undefined,
+      false,
+      { mode: 'stretch' },
+    );
+
+    const base64Str = await RNFS.readFile(resizedImage.uri, 'base64');
+    const rawImageData = jpeg.decode(Buffer.from(base64Str, 'base64'), { useTArray: true });
+    const { width, height, data } = rawImageData;
+    const float32Data = new Float32Array(width * height * 3);
+
+    for (let i = 0; i < width * height; i += 1) {
+      const sourceOffset = i * 4;
+      const destinationOffset = i * 3;
+      float32Data[destinationOffset] = data[sourceOffset] / 255.0;
+      float32Data[destinationOffset + 1] = data[sourceOffset + 1] / 255.0;
+      float32Data[destinationOffset + 2] = data[sourceOffset + 2] / 255.0;
+    }
+
+    return float32Data;
+  }
+
+  /**
    * Parses YOLOv8 tensor output and applies NMS.
    * Expected YOLOv8 output shape: [1, num_classes + 4, 8400]
    */
-  static processOutput(outputData: Float32Array, confidenceThreshold = 0.25, iouThreshold = 0.45): Detection[] {
-    const numClasses = DISEASE_CLASSES.length;
+  static processOutput(
+    outputData: Float32Array,
+    classNames: string[] = DISEASE_CLASSES,
+    confidenceThreshold = 0.25,
+    iouThreshold = 0.45,
+  ): Detection[] {
+    const numClasses = classNames.length;
     const numElements = numClasses + 4;
     const numAnchors = outputData.length / numElements;
 
@@ -84,12 +121,14 @@ export class ImageUtils {
 
         boxes.push({
           classId,
-          className: DISEASE_CLASSES[classId] || 'Unknown',
+          className: classNames[classId] || 'Unknown',
           confidence: maxClassConf,
           x: xCenter - width / 2, // Convert center to top-left x
           y: yCenter - height / 2, // Convert center to top-left y
           width,
           height,
+          w: width,
+          h: height,
         });
       }
     }

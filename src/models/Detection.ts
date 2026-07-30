@@ -6,4 +6,6 @@ export interface Detection {
   y: number;
   width: number;
   height: number;
+  w: number;
+  h: number;
 }

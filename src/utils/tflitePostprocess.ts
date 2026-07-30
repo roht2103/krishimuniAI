@@ -1,14 +1,8 @@
-export interface Detection {
-  classId: number;
-  className: string;
-  confidence: number;
-  x: number; // Box center X relative to frame (0-1)
-  y: number; // Box center Y relative to frame (0-1)
-  w: number; // Box width relative to frame (0-1)
-  h: number; // Box height relative to frame (0-1)
-}
+import { Detection } from '../models/Detection';
 
-const CLASS_NAMES = [
+export type { Detection } from '../models/Detection';
+
+const DEFAULT_CLASS_NAMES = [
   'Early Blight',
   'Healthy',
   'Late Blight',
@@ -17,27 +11,19 @@ const CLASS_NAMES = [
   'Mosaic Virus',
   'Septoria',
   'Spider Mites',
-  'Yellow Leaf Curl Virus'
+  'Yellow Leaf Curl Virus',
 ];
 
-/**
- * Parses YOLO11 TFLite output tensor and applies NMS.
- * TFLite output tensors for YOLO are typically flattened Float32Array.
- * Based on NHWC standard in TFLite, the shape is likely [1, 8400, 13] (where 13 = 4 bbox + 9 classes).
- * If the model was not transposed, it could be [1, 13, 8400].
- */
 export const parseYoloTFLiteOutput = (
   data: Float32Array,
+  classNames: string[] = DEFAULT_CLASS_NAMES,
   confidenceThreshold: number = 0.25,
-  iouThreshold: number = 0.45
+  iouThreshold: number = 0.45,
 ): Detection[] => {
-  const numClasses = CLASS_NAMES.length; // 9
-  const numChannels = numClasses + 4; // 13
-  
-  // Total elements = 8400 * 13 = 109200
-  // Let's determine if it's 8400 x 13 or 13 x 8400.
+  const numClasses = classNames.length;
+  const numChannels = numClasses + 4;
   const anchors = data.length / numChannels;
-  
+
   if (!Number.isInteger(anchors)) {
     console.error(`[TFLite] Unexpected output size: ${data.length}`);
     return [];
@@ -45,20 +31,13 @@ export const parseYoloTFLiteOutput = (
 
   const detections: Detection[] = [];
 
-  // Assuming TFLite transposed shape: [1, anchors, channels] -> [1, 8400, 13]
-  // Each anchor is contiguous in memory: [x, y, w, h, c0, c1, ..., c8]
-  // If we detect the max values are completely out of range (like x,y > 1) 
-  // but wait, YOLO predicts x, y, w, h usually in pixel coordinates (e.g., 0-640) or normalized (0-1).
-  // Ultralytics YOLOv8/11 outputs x,y,w,h in absolute pixels of the input size (e.g. 640x640).
-
-  for (let i = 0; i < anchors; i++) {
+  for (let i = 0; i < anchors; i += 1) {
     const offset = i * numChannels;
-    
-    // Find highest class confidence
+
     let maxClassConf = 0;
     let maxClassId = -1;
-    
-    for (let c = 0; c < numClasses; c++) {
+
+    for (let c = 0; c < numClasses; c += 1) {
       const conf = data[offset + 4 + c];
       if (conf > maxClassConf) {
         maxClassConf = conf;
@@ -66,37 +45,34 @@ export const parseYoloTFLiteOutput = (
       }
     }
 
-    if (maxClassConf >= confidenceThreshold) {
-      // Bounding boxes from Ultralytics are typically absolute to model input size (e.g. 640)
-      const cx = data[offset + 0] / 640.0;
-      const cy = data[offset + 1] / 640.0;
-      const w = data[offset + 2] / 640.0;
-      const h = data[offset + 3] / 640.0;
+    if (maxClassId < 0 || maxClassConf < confidenceThreshold) continue;
 
-      detections.push({
-        classId: maxClassId,
-        className: CLASS_NAMES[maxClassId],
-        confidence: maxClassConf,
-        x: cx,
-        y: cy,
-        w: w,
-        h: h
-      });
-    }
+    const cx = data[offset + 0] / 640.0;
+    const cy = data[offset + 1] / 640.0;
+    const w = data[offset + 2] / 640.0;
+    const h = data[offset + 3] / 640.0;
+
+    detections.push({
+      classId: maxClassId,
+      className: classNames[maxClassId] ?? `Class ${maxClassId}`,
+      confidence: maxClassConf,
+      x: cx,
+      y: cy,
+      w,
+      h,
+      width: w,
+      height: h,
+    });
   }
 
-  // If we found zero detections, maybe it's in ONNX format [1, 13, 8400]?
-  // We can add a fallback parser if needed, but TFLite is standard NHWC.
-  
   return applyNMS(detections, iouThreshold);
 };
 
 const applyNMS = (detections: Detection[], iouThreshold: number): Detection[] => {
-  // Sort by confidence descending
   detections.sort((a, b) => b.confidence - a.confidence);
-  
+
   const results: Detection[] = [];
-  
+
   for (const det of detections) {
     let keep = true;
     for (const res of results) {
@@ -108,11 +84,12 @@ const applyNMS = (detections: Detection[], iouThreshold: number): Detection[] =>
         }
       }
     }
+
     if (keep) {
       results.push(det);
     }
   }
-  
+
   return results;
 };
 

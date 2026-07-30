@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useEffect } from 'react';
-import { View, StyleSheet, ScrollView } from 'react-native';
+import { View, StyleSheet, ScrollView, Text } from 'react-native';
 import { Snackbar } from 'react-native-paper';
 import { colors } from '../theme/colors';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
@@ -10,14 +10,18 @@ import { ImagePickerService } from '../services/ImagePickerService';
 import { OnnxInferenceService } from '../services/OnnxInferenceService';
 import { Detection } from '../models/Detection';
 import { useLanguage } from '../i18n/LanguageContext';
+import { CropId, getCropConfig } from '../constants/crops';
 
-export const ImageDetectionScreen = () => {
+export const ImageDetectionScreen = ({ route }: any) => {
   const { t } = useLanguage();
+  const cropId: CropId = route?.params?.crop ?? 'tomato';
+  const crop = getCropConfig(cropId);
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [detections, setDetections] = useState<Detection[]>([]);
   const [inferenceTime, setInferenceTime] = useState<number>(0);
   const [hasAttempted, setHasAttempted] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
+  const [isModelReady, setIsModelReady] = useState(false);
 
   const [snackbarVisible, setSnackbarVisible] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState('');
@@ -29,10 +33,16 @@ export const ImageDetectionScreen = () => {
 
   // Initialize model on mount to avoid delay later
   useEffect(() => {
-    OnnxInferenceService.initialize().catch(() => {
+    setIsModelReady(false);
+
+    const initialize = OnnxInferenceService.initialize(cropId);
+
+    initialize.then(() => {
+      setIsModelReady(true);
+    }).catch(() => {
       showError(t('failedInitializeModel'));
     });
-  }, [showError, t]);
+  }, [cropId, showError, t]);
 
   const resetResults = () => {
     setDetections([]);
@@ -63,9 +73,9 @@ export const ImageDetectionScreen = () => {
     setHasAttempted(true);
 
     try {
-      const result = await OnnxInferenceService.detect(imageUri);
+      const result = await OnnxInferenceService.detect(imageUri, cropId);
       setDetections(result.detections);
-      console.log(result.detections)
+      console.log(result.detections);
       setInferenceTime(result.inferenceTime);
     } catch (err) {
       console.error(err);
@@ -78,6 +88,9 @@ export const ImageDetectionScreen = () => {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
+        <View style={styles.cropBanner}>
+          <Text style={styles.cropBannerText}>{`${t('selectedCrop')}: ${crop.label}`}</Text>
+        </View>
 
         {/* Image Preview with Bounding Boxes */}
         <ImagePreviewCard imageUri={imageUri} detections={detections} />
@@ -116,7 +129,7 @@ export const ImageDetectionScreen = () => {
         <ActionButton
           label={t('detectDisease')}
           onPress={handleDetectDisease}
-          disabled={!imageUri || isDetecting}
+          disabled={!imageUri || isDetecting || !isModelReady}
           variant="primary"
         />
       </View>
@@ -148,6 +161,17 @@ const styles = StyleSheet.create({
   actionRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  cropBanner: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#EEF6E9',
+    marginBottom: 16,
+  },
+  cropBannerText: {
+    color: colors.primary,
+    fontWeight: '700',
   },
   halfButton: {
     width: '48%',

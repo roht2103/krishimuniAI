@@ -8,64 +8,65 @@ import { runOnJS } from 'react-native-worklets';
 import { useSharedValue } from 'react-native-reanimated';
 import RNFS from 'react-native-fs';
 import { Detection } from '../utils/tflitePostprocess';
+import { CropId, getCropConfig } from '../constants/crops';
 
 type TensorflowState =
   | { state: 'loading'; model: undefined }
   | { state: 'loaded'; model: TfliteModel }
   | { state: 'error'; model: undefined; error: Error };
 
-const MODEL_ASSET = require('../assets/best.tflite');
-let cachedTfliteModel: TfliteModel | null = null;
-let tfliteModelPromise: Promise<TfliteModel> | null = null;
-let lastModelLoadMs: number | null = null;
+const cachedTfliteModels = new Map<CropId, TfliteModel>();
+const tfliteModelPromises = new Map<CropId, Promise<TfliteModel>>();
+const lastModelLoadMs = new Map<CropId, number>();
 
-const loadLiveModel = (): Promise<TfliteModel> => {
-  if (cachedTfliteModel != null) return Promise.resolve(cachedTfliteModel);
-  if (tfliteModelPromise != null) return tfliteModelPromise;
+const loadLiveModel = (cropId: CropId): Promise<TfliteModel> => {
+  const cachedModel = cachedTfliteModels.get(cropId);
+  if (cachedModel != null) return Promise.resolve(cachedModel);
 
-  tfliteModelPromise = (async () => {
+  const existingPromise = tfliteModelPromises.get(cropId);
+  if (existingPromise != null) return existingPromise;
+
+  const crop = getCropConfig(cropId);
+
+  const loadPromise = (async () => {
     const startedAt = Date.now();
-    // The Android project includes best.tflite in src/main/assets. Copying it
-    // once to the app cache avoids fetching a 5 MB Metro URL in development.
-    let source: number | { url: string } = MODEL_ASSET;
+    let source: number | { url: string } = require('../assets/best.tflite');
     if (Platform.OS === 'android') {
       try {
-        const localPath = `${RNFS.CachesDirectoryPath}/best.tflite`;
+        const localPath = `${RNFS.CachesDirectoryPath}/${crop.liveModelAsset}`;
         if (!(await RNFS.exists(localPath))) {
-          await RNFS.copyFileAssets('best.tflite', localPath);
+          await RNFS.copyFileAssets(crop.liveModelAsset, localPath);
         }
         source = { url: `file://${localPath}` };
       } catch (error) {
+        if (crop.id === 'banana') {
+          throw error;
+        }
+
         // Keep the Metro asset as a fallback for installations that were
         // built before the native Android asset was added.
         console.warn('Could not prepare local TFLite asset; using bundle asset.', error);
       }
+    } else if (crop.id === 'banana') {
+      throw new Error('Banana live detection is currently supported on Android only.');
     }
 
     const loadedModel = await loadTensorflowModel(source, []);
-    lastModelLoadMs = Date.now() - startedAt;
-    cachedTfliteModel = loadedModel;
+    lastModelLoadMs.set(cropId, Date.now() - startedAt);
+    cachedTfliteModels.set(cropId, loadedModel);
     return loadedModel;
   })().catch(error => {
-    // Allow a later screen visit to retry after a transient asset/network
-    // failure instead of keeping a rejected promise forever.
-    tfliteModelPromise = null;
+    tfliteModelPromises.delete(cropId);
     throw error;
   });
 
-  return tfliteModelPromise;
+  tfliteModelPromises.set(cropId, loadPromise);
+  return loadPromise;
 };
 
 // Start loading before the live screen is opened. The hook below uses the
 // same cached promise, so preloading never creates a second interpreter.
-export const preloadTfliteModel = (): Promise<TfliteModel> => loadLiveModel();
-
-const CLASS_NAMES = [
-  'Early Blight', 'Healthy', 'Late Blight', 'Leaf Miner',
-  'Leaf Mold', 'Mosaic Virus', 'Septoria', 'Spider Mites',
-  'Yellow Leaf Curl Virus',
-];
-const NUM_CLASSES = CLASS_NAMES.length;
+export const preloadTfliteModel = (cropId: CropId = 'tomato'): Promise<TfliteModel> => loadLiveModel(cropId);
 // The model has no explicit background class, so use a conservative threshold
 // and a small vegetation gate below to avoid classifying arbitrary scenery.
 const CONF_THRESHOLD = 0.60;
@@ -82,7 +83,10 @@ const MODEL_HEIGHT = 640;
 const FRAME_RESOLUTION = { width: 640, height: 480 };
 type WorkletDetection = Pick<Detection, 'classId' | 'confidence' | 'x' | 'y' | 'w' | 'h'>;
 
-export const useTFLiteDetector = () => {
+export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
+  const crop = getCropConfig(cropId);
+  const classNames = crop.classNames;
+  const numClasses = classNames.length;
   const [detections, setDetections] = useState<Detection[]>([]);
   const [isDetecting, setIsDetecting] = useState(false);
   const [debugInfo, setDebugInfo] = useState('Loading model...');
@@ -102,16 +106,16 @@ export const useTFLiteDetector = () => {
   const vegetationStack = useMemo(() => new Int32Array(20 * 20), []);
 
   const [tensorflow, setTensorflow] = useState<TensorflowState>(() => (
-    cachedTfliteModel != null
-      ? { state: 'loaded', model: cachedTfliteModel }
+    cachedTfliteModels.get(cropId) != null
+      ? { state: 'loaded', model: cachedTfliteModels.get(cropId)! }
       : { state: 'loading', model: undefined }
   ));
 
   useEffect(() => {
-    if (cachedTfliteModel != null) return;
+    if (cachedTfliteModels.get(cropId) != null) return;
 
     let cancelled = false;
-    loadLiveModel()
+    loadLiveModel(cropId)
       .then(loadedModel => {
         if (!cancelled) setTensorflow({ state: 'loaded', model: loadedModel });
       })
@@ -128,14 +132,14 @@ export const useTFLiteDetector = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [cropId]);
 
   const model = tensorflow.state === 'loaded' ? tensorflow.model : undefined;
   const outputShape = model?.outputs?.[0]?.shape;
 
   useEffect(() => {
     if (tensorflow.state === 'loading') {
-      setDebugInfo(Platform.OS === 'android' ? 'Loading local model...' : 'Loading model...');
+      setDebugInfo(Platform.OS === 'android' ? `Loading ${crop.label} model...` : 'Loading model...');
       return;
     }
 
@@ -150,9 +154,10 @@ export const useTFLiteDetector = () => {
     const outputInfo = tensorflow.model.outputs
       .map(tensor => `${tensor.name}[${tensor.shape.join(',')}]${tensor.dataType}`)
       .join('; ');
-    const loadTime = lastModelLoadMs == null ? 'cached' : `${lastModelLoadMs}ms`;
+    const loadTimeValue = lastModelLoadMs.get(cropId);
+    const loadTime = loadTimeValue == null ? 'cached' : `${loadTimeValue}ms`;
     setDebugInfo(`Model loaded in ${loadTime}!\nIN: ${inputInfo}\nOUT: ${outputInfo}\nCamera resizer: Custom Safe JS Resizer`);
-  }, [tensorflow]);
+  }, [tensorflow, cropId, crop.label]);
 
   const onResultsFromWorklet = useCallback((
     results: WorkletDetection[],
@@ -164,17 +169,19 @@ export const useTFLiteDetector = () => {
     const nextDetections: Detection[] = [];
 
     const appendResult = (result: WorkletDetection | null) => {
-      if (result == null || result.classId < 0 || result.classId >= CLASS_NAMES.length) return;
+      if (result == null || result.classId < 0 || result.classId >= numClasses) return;
       const confidence = Math.max(0, Math.min(1, result.confidence));
       if (confidence < CONF_THRESHOLD) return;
       nextDetections.push({
         classId: result.classId,
-        className: CLASS_NAMES[result.classId],
+        className: classNames[result.classId] ?? `Class ${result.classId}`,
         confidence,
         x: result.x,
         y: result.y,
         w: result.w,
         h: result.h,
+        width: result.w,
+        height: result.h,
       });
     };
 
@@ -197,7 +204,7 @@ export const useTFLiteDetector = () => {
     } else {
       setMetrics(previous => ({ ...previous, inferenceTime: Math.round(inferenceMs) }));
     }
-  }, []);
+  }, [numClasses, classNames]);
 
   const onFrame = useCallback((frame: Frame) => {
     'worklet';
@@ -426,7 +433,7 @@ export const useTFLiteDetector = () => {
       }
 
       const output = new Float32Array(outputs[0]);
-      const channelCount = NUM_CLASSES + 4;
+      const channelCount = numClasses + 4;
       const shapeIsChannelFirst = outputShape != null
         && outputShape.length >= 3
         && outputShape[outputShape.length - 2] === channelCount;
@@ -452,7 +459,7 @@ export const useTFLiteDetector = () => {
       for (let anchor = 0; anchor < anchors; anchor += 1) {
         let classId = -1;
         let confidence = 0;
-        for (let classIndex = 0; classIndex < NUM_CLASSES; classIndex += 1) {
+        for (let classIndex = 0; classIndex < numClasses; classIndex += 1) {
           const classConfidence = toProbability(readOutput(4 + classIndex, anchor));
           if (classConfidence > confidence) {
             confidence = classConfidence;
@@ -530,10 +537,10 @@ export const useTFLiteDetector = () => {
         + `Vegetation: ${Math.round(vegetationRatio * 100)}%\n`
         + `Resize: ${resizeMs}ms | Infer: ${inferenceMs}ms | Dets: ${totalDets}\n`
         + (leftCandidate != null
-          ? `L: ${CLASS_NAMES[leftCandidate.classId]} ${(leftCandidate.confidence * 100).toFixed(1)}%`
+          ? `L: ${classNames[leftCandidate.classId] ?? `Class ${leftCandidate.classId}`} ${(leftCandidate.confidence * 100).toFixed(1)}%`
           : 'L: none')
         + (rightCandidate != null
-          ? ` | R: ${CLASS_NAMES[rightCandidate.classId]} ${(rightCandidate.confidence * 100).toFixed(1)}%`
+            ? ` | R: ${classNames[rightCandidate.classId] ?? `Class ${rightCandidate.classId}`} ${(rightCandidate.confidence * 100).toFixed(1)}%`
           : ' | R: none');
       runOnJS(onResultsFromWorklet)(
         results,
@@ -549,7 +556,7 @@ export const useTFLiteDetector = () => {
       isProcessing.value = false;
       frame.dispose();
     }
-  }, [isDetecting, model, onResultsFromWorklet, outputShape, isProcessing, lastInferenceTime, lastNoLeafReport, inputBuffer, vegetationMask, visitedVegetation, vegetationStack]);
+  }, [isDetecting, model, onResultsFromWorklet, outputShape, isProcessing, lastInferenceTime, lastNoLeafReport, inputBuffer, vegetationMask, visitedVegetation, vegetationStack, numClasses, classNames]);
 
   const frameOutput = useFrameOutput({
     targetResolution: FRAME_RESOLUTION,
