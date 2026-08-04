@@ -84,7 +84,7 @@ const styles = StyleSheet.create({
   },
   header: {
     alignItems: 'center',
-    paddingTop: 40,
+    paddingTop: 20,
     paddingBottom: 20,
     paddingHorizontal: 16,
   },

@@ -23,13 +23,16 @@ const styles = StyleSheet.create({
   button: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 112,
+    minHeight: 30,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 18,
     backgroundColor: 'rgba(184, 201, 185, 0.12)',
   },
   option: {
-    color: '#6B7280',
+    color: '#f9fafa',
     fontSize: 12,
     fontWeight: '700',
   },

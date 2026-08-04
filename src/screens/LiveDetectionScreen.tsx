@@ -36,8 +36,8 @@ export const LiveDetectionScreen = ({ route }: any) => {
   const rightDetections = detections.filter(detection => detection.x >= 0.5);
   const leftDetection = leftDetections[0];
   const rightDetection = rightDetections[0];
-  const leftHealthyLeaves = leftDetections.filter(detection => detection.className === 'Healthy').length;
-  const rightHealthyLeaves = rightDetections.filter(detection => detection.className === 'Healthy').length;
+  const leftHealthyLeaves = leftDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
+  const rightHealthyLeaves = rightDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
 
   useEffect(() => {
     checkPermission();
@@ -100,12 +100,14 @@ export const LiveDetectionScreen = ({ route }: any) => {
         {/* Top UI Elements */}
         <TouchableOpacity
           style={styles.backButton}
+          hitSlop={12}
+          activeOpacity={0.7}
           onPress={() => navigation.goBack()}
         >
           <Icon name="arrow-left" size={28} color="#FFFFFF" />
         </TouchableOpacity>
 
-        <View style={styles.languageToggle}>
+        <View style={styles.languageToggle} pointerEvents="box-none">
           <LanguageToggle />
         </View>
 
@@ -151,7 +153,7 @@ export const LiveDetectionScreen = ({ route }: any) => {
           onCaptureScreenshot={handleCaptureScreenshot}
           onToggleFlash={handleToggleFlash}
         />
-        {/* Debug overlay */}
+        {/* Live tensor diagnostics are useful when switching crop models. */}
         {/* <View style={styles.debugOverlay}>
           <Text style={styles.debugText}>{debugInfo}</Text>
         </View> */}
@@ -173,7 +175,7 @@ const styles = StyleSheet.create({
   },
   backButton: {
     position: 'absolute',
-    top: 16,
+    top: 30,
     left: 16,
     width: 44,
     height: 44,
@@ -181,26 +183,28 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 20,
+    zIndex: 40,
+    elevation: 100,
   },
   languageToggle: {
     position: 'absolute',
-    top: 16,
+    top: 35,
     right: 16,
-    zIndex: 20,
+    zIndex: 40,
+    elevation: 100,
   },
   cropBadge: {
     position: 'absolute',
-    top: 68,
-    left: 16,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    top: 58,
+    left: 370,
+    backgroundColor: 'rgba(255, 255, 255, 0.38)',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    zIndex: 20,
+    zIndex: 40,
   },
   cropBadgeText: {
-    color: '#FFFFFF',
+    color: '#00b418',
     fontWeight: '700',
   },
   debugOverlay: {

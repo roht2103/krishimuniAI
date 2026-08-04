@@ -53,7 +53,7 @@ const clamp = (value: number, minimum: number, maximum: number) =>
 const styles = StyleSheet.create({
   roiLabel: {
     position: 'absolute',
-    top: '10%',
+    top: '1%',
     color: '#FFF',
     fontSize: 16,
     fontWeight: 'bold',

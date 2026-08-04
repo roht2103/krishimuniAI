@@ -36,6 +36,9 @@ const CameraPreviewComponent: React.FC<CameraPreviewProps> = ({ isActive, photoO
   return (
     <Camera
       style={StyleSheet.absoluteFill}
+      // The preview is visual-only. Let the screen controls receive touches
+      // instead of allowing the native camera view to consume them.
+      pointerEvents="none"
       device={device}
       isActive={isActive}
       outputs={outputs}

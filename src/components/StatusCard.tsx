@@ -49,7 +49,7 @@ const StatusItem = ({ icon, label, value, color }: { icon: string; label: string
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    top: 16,
+    top: 1,
     alignSelf: 'center',
     flexDirection: 'row',
     backgroundColor: 'rgba(0, 0, 0, 0.65)',

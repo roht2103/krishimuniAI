@@ -34,7 +34,11 @@ const loadLiveModel = (cropId: CropId): Promise<TfliteModel> => {
     if (Platform.OS === 'android') {
       try {
         const localPath = `${RNFS.CachesDirectoryPath}/${crop.liveModelAsset}`;
-        if (!(await RNFS.exists(localPath))) {
+        // Always refresh the banana asset. During development it is common to
+        // replace banana.tflite while the old copy remains in the app cache;
+        // loading that stale interpreter produces a healthy model with no
+        // useful banana detections.
+        if (crop.id === 'banana' || !(await RNFS.exists(localPath))) {
           await RNFS.copyFileAssets(crop.liveModelAsset, localPath);
         }
         source = { url: `file://${localPath}` };
@@ -69,8 +73,6 @@ const loadLiveModel = (cropId: CropId): Promise<TfliteModel> => {
 export const preloadTfliteModel = (cropId: CropId = 'tomato'): Promise<TfliteModel> => loadLiveModel(cropId);
 // The model has no explicit background class, so use a conservative threshold
 // and a small vegetation gate below to avoid classifying arbitrary scenery.
-const CONF_THRESHOLD = 0.60;
-const VEGETATION_THRESHOLD = 0.01;
 // The model is evaluated periodically; this keeps the camera thread and
 // native TFLite interpreter from being held continuously on mobile devices.
 const INFERENCE_INTERVAL_MS = 1500;
@@ -82,11 +84,30 @@ const MODEL_HEIGHT = 640;
 // The frame is still resized to 640x640 below.
 const FRAME_RESOLUTION = { width: 640, height: 480 };
 type WorkletDetection = Pick<Detection, 'classId' | 'confidence' | 'x' | 'y' | 'w' | 'h'>;
+type InputBuffer = Float32Array | Uint8Array | Int8Array;
+
+const getInputSpec = (shape: number[] | undefined) => {
+  // Ultralytics exports are normally NHWC, but some TFLite conversions keep
+  // the NCHW layout. Read the model metadata instead of assuming 640x640.
+  if (shape != null && shape.length >= 4) {
+    const dims = shape.slice(-4);
+    if (dims[3] === 3 && dims[1] > 0 && dims[2] > 0) {
+      return { width: dims[2], height: dims[1], channelFirst: false };
+    }
+    if (dims[1] === 3 && dims[2] > 0 && dims[3] > 0) {
+      return { width: dims[3], height: dims[2], channelFirst: true };
+    }
+  }
+  return { width: MODEL_WIDTH, height: MODEL_HEIGHT, channelFirst: false };
+};
 
 export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
   const crop = getCropConfig(cropId);
   const classNames = crop.classNames;
   const numClasses = classNames.length;
+  const confidenceThreshold = crop.confidenceThreshold;
+  const vegetationThreshold = crop.vegetationThreshold;
+  const boxVegetationThreshold = crop.boxVegetationThreshold;
   const [detections, setDetections] = useState<Detection[]>([]);
   const [isDetecting, setIsDetecting] = useState(false);
   const [debugInfo, setDebugInfo] = useState('Loading model...');
@@ -96,11 +117,6 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
   const lastInferenceTime = useSharedValue(0);
   const lastNoLeafReport = useSharedValue(0);
   const isProcessing = useSharedValue(false);
-  // Reuse the 640x640x3 float tensor instead of allocating ~4.9 MB per frame.
-  const inputBuffer = useMemo(
-    () => new Float32Array(MODEL_WIDTH * MODEL_HEIGHT * 3),
-    [],
-  );
   const vegetationMask = useMemo(() => new Uint8Array(20 * 20), []);
   const visitedVegetation = useMemo(() => new Uint8Array(20 * 20), []);
   const vegetationStack = useMemo(() => new Int32Array(20 * 20), []);
@@ -135,7 +151,20 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
   }, [cropId]);
 
   const model = tensorflow.state === 'loaded' ? tensorflow.model : undefined;
+  const inputTensor = model?.inputs?.[0];
+  const inputSpec = getInputSpec(inputTensor?.shape);
+  const inputDataType = inputTensor?.dataType ?? 'float32';
   const outputShape = model?.outputs?.[0]?.shape;
+  // Reuse the model-sized tensor instead of allocating several MB per frame.
+  const inputBuffer = useMemo(
+    (): InputBuffer => {
+      const length = inputSpec.width * inputSpec.height * 3;
+      if (inputDataType === 'uint8') return new Uint8Array(length);
+      if (inputDataType === 'int8') return new Int8Array(length);
+      return new Float32Array(length);
+    },
+    [inputSpec.width, inputSpec.height, inputDataType],
+  );
 
   useEffect(() => {
     if (tensorflow.state === 'loading') {
@@ -171,7 +200,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     const appendResult = (result: WorkletDetection | null) => {
       if (result == null || result.classId < 0 || result.classId >= numClasses) return;
       const confidence = Math.max(0, Math.min(1, result.confidence));
-      if (confidence < CONF_THRESHOLD) return;
+      if (confidence < confidenceThreshold) return;
       nextDetections.push({
         classId: result.classId,
         className: classNames[result.classId] ?? `Class ${result.classId}`,
@@ -204,7 +233,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     } else {
       setMetrics(previous => ({ ...previous, inferenceTime: Math.round(inferenceMs) }));
     }
-  }, [numClasses, classNames]);
+  }, [numClasses, classNames, confidenceThreshold]);
 
   const onFrame = useCallback((frame: Frame) => {
     'worklet';
@@ -300,26 +329,31 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         if (isBgra) return pixels![sourceOffset + (channel === 0 ? 2 : channel === 1 ? 1 : 0)] / 255;
         return pixels![sourceOffset + channel] / 255;
       };
+      const isVegetationPixel = (sourceX: number, sourceY: number) => {
+        const red = readSourceChannel(sourceX, sourceY, 0);
+        const green = readSourceChannel(sourceX, sourceY, 1);
+        const blue = readSourceChannel(sourceX, sourceY, 2);
+        const maxChannel = Math.max(red, green, blue);
+        const minChannel = Math.min(red, green, blue);
+        if (maxChannel - minChannel <= 0.10) return false;
+        const greenLeaf = green > 0.12 && green >= red * 0.85 && green > blue * 1.05;
+        const yellowLeaf = red > 0.18 && green > 0.18 && blue < Math.min(red, green) * 0.85;
+        return greenLeaf || yellowLeaf;
+      };
 
       // Check a small sample before allocating the 4.9 MB model tensor.
       let vegetationSamples = 0;
       let sampleCount = 0;
       vegetationMask.fill(0);
-      for (let y = 0; y < MODEL_HEIGHT; y += 32) {
-        for (let x = 0; x < MODEL_WIDTH; x += 32) {
-          const sourceX = Math.min(sourceWidth - 1, Math.floor(x * sourceWidth / MODEL_WIDTH));
-          const sourceY = Math.min(sourceHeight - 1, Math.floor(y * sourceHeight / MODEL_HEIGHT));
-          const red = readSourceChannel(sourceX, sourceY, 0);
-          const green = readSourceChannel(sourceX, sourceY, 1);
-          const blue = readSourceChannel(sourceX, sourceY, 2);
-          const maxChannel = Math.max(red, green, blue);
-          const minChannel = Math.min(red, green, blue);
-          const saturated = maxChannel - minChannel > 0.10;
-          const greenLeaf = green > 0.12 && green >= red * 0.85 && green > blue * 1.05;
-          const yellowLeaf = red > 0.18 && green > 0.18 && blue < Math.min(red, green) * 0.85;
-          if (saturated && (greenLeaf || yellowLeaf)) {
+      for (let y = 0; y < inputSpec.height; y += 32) {
+        for (let x = 0; x < inputSpec.width; x += 32) {
+          const sourceX = Math.min(sourceWidth - 1, Math.floor(x * sourceWidth / inputSpec.width));
+          const sourceY = Math.min(sourceHeight - 1, Math.floor(y * sourceHeight / inputSpec.height));
+          if (isVegetationPixel(sourceX, sourceY)) {
             vegetationSamples += 1;
-            vegetationMask[(y / 32) * 20 + (x / 32)] = 1;
+            const gridX = Math.min(19, Math.floor(x * 20 / inputSpec.width));
+            const gridY = Math.min(19, Math.floor(y * 20 / inputSpec.height));
+            vegetationMask[gridY * 20 + gridX] = 1;
           }
           sampleCount += 1;
         }
@@ -358,7 +392,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         }
         if (clusterSize > largestVegetationCluster) largestVegetationCluster = clusterSize;
       }
-      if (vegetationRatio < VEGETATION_THRESHOLD || largestVegetationCluster < MIN_VEGETATION_CLUSTER) {
+      if (vegetationRatio < vegetationThreshold || largestVegetationCluster < MIN_VEGETATION_CLUSTER) {
         if (now - lastNoLeafReport.value >= 2000) {
           lastNoLeafReport.value = now;
           runOnJS(onResultsFromWorklet)(
@@ -371,17 +405,40 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
 
       const resizeStart = Date.now();
       const input = inputBuffer;
-      const scaleX = sourceWidth / MODEL_WIDTH;
-      const scaleY = sourceHeight / MODEL_HEIGHT;
+      const scaleX = sourceWidth / inputSpec.width;
+      const scaleY = sourceHeight / inputSpec.height;
+      const modelPlaneSize = inputSpec.width * inputSpec.height;
+      const writeInput = (offset: number, value: number) => {
+        if (inputDataType === 'uint8') {
+          input[offset] = Math.round(value * 255);
+        } else if (inputDataType === 'int8') {
+          input[offset] = Math.round(value * 255 - 128);
+        } else {
+          input[offset] = value;
+        }
+      };
+      const setPixel = (destinationOffset: number, red: number, green: number, blue: number) => {
+        if (inputSpec.channelFirst) {
+          writeInput(destinationOffset, red);
+          writeInput(modelPlaneSize + destinationOffset, green);
+          writeInput((modelPlaneSize * 2) + destinationOffset, blue);
+        } else {
+          writeInput(destinationOffset, red);
+          writeInput(destinationOffset + 1, green);
+          writeInput(destinationOffset + 2, blue);
+        }
+      };
       
-      for (let y = 0; y < MODEL_HEIGHT; y += 1) {
+      for (let y = 0; y < inputSpec.height; y += 1) {
         const sourceY = Math.min(sourceHeight - 1, Math.floor(y * scaleY));
         const sourceRow = sourceY * stride;
-        const destinationRow = y * MODEL_WIDTH * 3;
+        const destinationRow = y * inputSpec.width * 3;
 
-        for (let x = 0; x < MODEL_WIDTH; x += 1) {
+        for (let x = 0; x < inputSpec.width; x += 1) {
           const sourceX = Math.min(sourceWidth - 1, Math.floor(x * scaleX));
-          const destinationOffset = destinationRow + (x * 3);
+          const destinationOffset = inputSpec.channelFirst
+            ? y * inputSpec.width + x
+            : destinationRow + (x * 3);
 
           if (planar) {
             const uvX = Math.min(uvWidth - 1, Math.floor(sourceX * uvWidth / sourceWidth));
@@ -391,32 +448,26 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
             const yValue = yPlane![yIndex];
             const uValue = uPlane![uvIndex];
             const vValue = vPlane![uvInterleaved ? uvIndex + 1 : uvIndex];
-            input[destinationOffset] = Math.max(0, Math.min(255, (yValue - 16) * 1.164 + (vValue - 128) * 1.596)) / 255;
-            input[destinationOffset + 1] = Math.max(0, Math.min(255, (yValue - 16) * 1.164 - (uValue - 128) * 0.392 - (vValue - 128) * 0.813)) / 255;
-            input[destinationOffset + 2] = Math.max(0, Math.min(255, (yValue - 16) * 1.164 + (uValue - 128) * 2.017)) / 255;
+            setPixel(destinationOffset,
+              Math.max(0, Math.min(255, (yValue - 16) * 1.164 + (vValue - 128) * 1.596)) / 255,
+              Math.max(0, Math.min(255, (yValue - 16) * 1.164 - (uValue - 128) * 0.392 - (vValue - 128) * 0.813)) / 255,
+              Math.max(0, Math.min(255, (yValue - 16) * 1.164 + (uValue - 128) * 2.017)) / 255,
+            );
           } else if (channels === 4) {
             const sourceOffset = sourceRow + (sourceX * channels);
             if (isBgra) {
-              input[destinationOffset] = pixels![sourceOffset + 2] / 255;
-              input[destinationOffset + 1] = pixels![sourceOffset + 1] / 255;
-              input[destinationOffset + 2] = pixels![sourceOffset] / 255;
+              setPixel(destinationOffset, pixels![sourceOffset + 2] / 255, pixels![sourceOffset + 1] / 255, pixels![sourceOffset] / 255);
             } else {
-              input[destinationOffset] = pixels![sourceOffset] / 255;
-              input[destinationOffset + 1] = pixels![sourceOffset + 1] / 255;
-              input[destinationOffset + 2] = pixels![sourceOffset + 2] / 255;
+              setPixel(destinationOffset, pixels![sourceOffset] / 255, pixels![sourceOffset + 1] / 255, pixels![sourceOffset + 2] / 255);
             }
           } else if (channels === 3) {
             const sourceOffset = sourceRow + (sourceX * channels);
-            input[destinationOffset] = pixels![sourceOffset] / 255;
-            input[destinationOffset + 1] = pixels![sourceOffset + 1] / 255;
-            input[destinationOffset + 2] = pixels![sourceOffset + 2] / 255;
+            setPixel(destinationOffset, pixels![sourceOffset] / 255, pixels![sourceOffset + 1] / 255, pixels![sourceOffset + 2] / 255);
           } else if (channels === 1) {
             const sourceOffset = sourceRow + sourceX;
             // Grayscale to RGB
             const val = pixels![sourceOffset] / 255;
-            input[destinationOffset] = val;
-            input[destinationOffset + 1] = val;
-            input[destinationOffset + 2] = val;
+            setPixel(destinationOffset, val, val, val);
           }
         }
       }
@@ -424,7 +475,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       const resizeMs = Date.now() - resizeStart;
 
       const inferenceStart = Date.now();
-      const outputs = model.runSync([input.buffer]);
+      const outputs = model.runSync([input.buffer as ArrayBuffer]);
       const inferenceMs = Date.now() - inferenceStart;
 
       if (outputs.length === 0) {
@@ -433,16 +484,32 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       }
 
       const output = new Float32Array(outputs[0]);
-      const channelCount = numClasses + 4;
-      const shapeIsChannelFirst = outputShape != null
-        && outputShape.length >= 3
-        && outputShape[outputShape.length - 2] === channelCount;
-      const anchors = shapeIsChannelFirst
+      const minimumChannelCount = numClasses + 4;
+      const shapeSecondLast = outputShape != null && outputShape.length >= 3
+        ? outputShape[outputShape.length - 2]
+        : undefined;
+      const shapeLast = outputShape != null && outputShape.length >= 3
         ? outputShape[outputShape.length - 1]
-        : Math.floor(output.length / channelCount);
+        : undefined;
+      // Accept both the decoded Ultralytics layout ([1,C,N]) and exports that
+      // keep anchors first ([1,N,C]). A few converters retain an objectness
+      // channel, so C may be numClasses+5 rather than numClasses+4.
+      const shapeIsChannelFirst = shapeSecondLast != null
+        && shapeLast != null
+        && shapeSecondLast >= minimumChannelCount
+        && shapeSecondLast <= minimumChannelCount + 2
+        && shapeLast > shapeSecondLast;
+      const outputChannelCount = shapeIsChannelFirst
+        ? shapeSecondLast!
+        : shapeLast != null && shapeLast >= minimumChannelCount && shapeLast <= minimumChannelCount + 2
+          ? shapeLast
+          : minimumChannelCount;
+      const anchors = shapeIsChannelFirst
+        ? shapeLast!
+        : shapeSecondLast ?? Math.floor(output.length / outputChannelCount);
       const readOutput = (channel: number, anchor: number) => shapeIsChannelFirst
         ? output[channel * anchors + anchor]
-        : output[anchor * channelCount + channel];
+        : output[anchor * outputChannelCount + channel];
       const toProbability = (value: number) => {
         if (value >= 0 && value <= 1) return value;
         return 1 / (1 + Math.exp(-value));
@@ -455,29 +522,54 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         w: number;
         h: number;
       }> = [];
+      const classStart = outputChannelCount - numClasses;
 
       for (let anchor = 0; anchor < anchors; anchor += 1) {
         let classId = -1;
-        let confidence = 0;
+        let classConfidence = 0;
         for (let classIndex = 0; classIndex < numClasses; classIndex += 1) {
-          const classConfidence = toProbability(readOutput(4 + classIndex, anchor));
-          if (classConfidence > confidence) {
-            confidence = classConfidence;
+          const score = toProbability(readOutput(classStart + classIndex, anchor));
+          if (score > classConfidence) {
+            classConfidence = score;
             classId = classIndex;
           }
         }
-        if (classId < 0 || confidence < CONF_THRESHOLD) continue;
+        const objectness = classStart === 5 ? toProbability(readOutput(4, anchor)) : 1;
+        const confidence = classConfidence * objectness;
+        if (classId < 0 || confidence < confidenceThreshold) continue;
 
         const rawX = readOutput(0, anchor);
         const rawY = readOutput(1, anchor);
         const rawW = Math.abs(readOutput(2, anchor));
         const rawH = Math.abs(readOutput(3, anchor));
-        const scale = Math.max(rawW, rawH, Math.abs(rawX), Math.abs(rawY)) <= 1.5 ? 1 : MODEL_WIDTH;
-        const x = rawX / scale;
-        const y = rawY / scale;
-        const w = rawW / scale;
-        const h = rawH / scale;
+        const coordinatesAreNormalized = Math.max(rawW, rawH, Math.abs(rawX), Math.abs(rawY)) <= 1.5;
+        const x = rawX / (coordinatesAreNormalized ? 1 : inputSpec.width);
+        const y = rawY / (coordinatesAreNormalized ? 1 : inputSpec.height);
+        const w = rawW / (coordinatesAreNormalized ? 1 : inputSpec.width);
+        const h = rawH / (coordinatesAreNormalized ? 1 : inputSpec.height);
         if (!Number.isFinite(x) || !Number.isFinite(y) || w < 0.02 || h < 0.02 || w > 1.2 || h > 1.2) continue;
+
+        // A banana model can be overconfident on scenery. Check the centre of
+        // each proposed box against the same vegetation mask used for the
+        // frame gate. This rejects boxes over walls, screens and furniture
+        // even when another leaf is visible elsewhere in the frame.
+        if (boxVegetationThreshold > 0) {
+          let boxVegetationSamples = 0;
+          let boxSamples = 0;
+          const boxLeft = x - w / 2;
+          const boxTop = y - h / 2;
+          for (let sampleY = 1; sampleY <= 4; sampleY += 1) {
+            for (let sampleX = 1; sampleX <= 4; sampleX += 1) {
+              const sampleXNorm = Math.max(0, Math.min(1, boxLeft + (sampleX - 0.5) * w / 4));
+              const sampleYNorm = Math.max(0, Math.min(1, boxTop + (sampleY - 0.5) * h / 4));
+              const sourceX = Math.min(sourceWidth - 1, Math.floor(sampleXNorm * sourceWidth));
+              const sourceY = Math.min(sourceHeight - 1, Math.floor(sampleYNorm * sourceHeight));
+              if (isVegetationPixel(sourceX, sourceY)) boxVegetationSamples += 1;
+              boxSamples += 1;
+            }
+          }
+          if (boxVegetationSamples / boxSamples < boxVegetationThreshold) continue;
+        }
 
         // Frame coordinates must match the displayed preview. VisionCamera
         // reports when the pixel buffer is presented mirrored, so compensate
@@ -533,7 +625,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
 
       const debugMessage =
         `Frame: ${sourceWidth}x${sourceHeight} | Channels: ${channels}\n`
-        + `Tensor: ${output.length} | Layout: ${shapeIsChannelFirst ? 'channels-first' : 'anchors-first'} | Anchors: ${anchors}\n`
+        + `Tensor: ${output.length} | Layout: ${shapeIsChannelFirst ? 'channels-first' : 'anchors-first'} | Channels: ${outputChannelCount} | Anchors: ${anchors}\n`
         + `Vegetation: ${Math.round(vegetationRatio * 100)}%\n`
         + `Resize: ${resizeMs}ms | Infer: ${inferenceMs}ms | Dets: ${totalDets}\n`
         + (leftCandidate != null
@@ -556,7 +648,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       isProcessing.value = false;
       frame.dispose();
     }
-  }, [isDetecting, model, onResultsFromWorklet, outputShape, isProcessing, lastInferenceTime, lastNoLeafReport, inputBuffer, vegetationMask, visitedVegetation, vegetationStack, numClasses, classNames]);
+  }, [isDetecting, model, onResultsFromWorklet, outputShape, isProcessing, lastInferenceTime, lastNoLeafReport, inputBuffer, vegetationMask, visitedVegetation, vegetationStack, numClasses, classNames, confidenceThreshold, vegetationThreshold, boxVegetationThreshold, inputSpec.width, inputSpec.height, inputSpec.channelFirst, inputDataType]);
 
   const frameOutput = useFrameOutput({
     targetResolution: FRAME_RESOLUTION,
