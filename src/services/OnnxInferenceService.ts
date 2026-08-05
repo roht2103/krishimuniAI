@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { CropId, getCropConfig } from '../constants/crops';
 import { ImageUtils } from '../utils/ImageUtils';
 import { Detection } from '../models/Detection';
+import { calculateFrameSeverity, calculateInfectionRatio, FrameSeverity } from '../utils/severityEstimation';
 
 export class OnnxInferenceService {
   private static sessions = new Map<CropId, InferenceSession>();
@@ -61,7 +62,7 @@ export class OnnxInferenceService {
   /**
    * Orchestrates the full detection pipeline.
    */
-  static async detect(imageUri: string, cropId: CropId = 'tomato'): Promise<{ detections: Detection[]; inferenceTime: number }> {
+  static async detect(imageUri: string, cropId: CropId = 'tomato'): Promise<{ detections: Detection[]; inferenceTime: number; severity: FrameSeverity }> {
     await this.initialize(cropId);
 
     const crop = getCropConfig(cropId);
@@ -82,8 +83,16 @@ export class OnnxInferenceService {
 
       const outputTensor = outputData[session.outputNames[0]];
       const detections = ImageUtils.processOutput(outputTensor.data as Float32Array, crop.classNames);
+      const detectionsWithSeverity = detections.map(detection => ({
+        ...detection,
+        infectionRatio: calculateInfectionRatio(
+          { data: float32Data, width: 640, height: 640 },
+          detection,
+        ),
+      }));
+      const severity = calculateFrameSeverity(detectionsWithSeverity);
       
-      return { detections, inferenceTime };
+      return { detections: detectionsWithSeverity, inferenceTime, severity };
     } catch (error) {
       console.error('Inference error:', error);
       throw error;

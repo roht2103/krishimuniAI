@@ -3,14 +3,16 @@ import { View, Text, StyleSheet } from 'react-native';
 import { colors } from '../theme/colors';
 import { Detection } from '../models/Detection';
 import { useLanguage } from '../i18n/LanguageContext';
+import { FrameSeverity } from '../utils/severityEstimation';
 
 interface ResultCardProps {
   detections: Detection[];
   inferenceTime: number;
   hasAttempted: boolean;
+  severity?: FrameSeverity | null;
 }
 
-export const ResultCard: React.FC<ResultCardProps> = ({ detections, inferenceTime, hasAttempted }) => {
+export const ResultCard: React.FC<ResultCardProps> = ({ detections, inferenceTime, hasAttempted, severity }) => {
   const { t, diseaseName } = useLanguage();
 
   if (!hasAttempted) {
@@ -44,6 +46,16 @@ export const ResultCard: React.FC<ResultCardProps> = ({ detections, inferenceTim
         )}
         
         <View style={styles.divider} />
+
+        {severity != null && (
+          <>
+            <ResultRow label={t('severity')} value={severity.severity} />
+            <ResultRow label={t('dosage')} value={`${severity.dosagePct}%`} />
+            <ResultRow label={t('healthy')} value={`${severity.healthyLeaves}`} />
+            <ResultRow label={t('infected')} value={`${severity.infectedLeaves}`} />
+            <View style={styles.divider} />
+          </>
+        )}
         
         {/* Static Metrics */}
         <ResultRow label={t('inferenceTime')} value={`${inferenceTime} ms`} />

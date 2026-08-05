@@ -11,6 +11,7 @@ import { OnnxInferenceService } from '../services/OnnxInferenceService';
 import { Detection } from '../models/Detection';
 import { useLanguage } from '../i18n/LanguageContext';
 import { CropId, getCropConfig } from '../constants/crops';
+import { FrameSeverity } from '../utils/severityEstimation';
 
 export const ImageDetectionScreen = ({ route }: any) => {
   const { t } = useLanguage();
@@ -22,6 +23,7 @@ export const ImageDetectionScreen = ({ route }: any) => {
   const [hasAttempted, setHasAttempted] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
   const [isModelReady, setIsModelReady] = useState(false);
+  const [severity, setSeverity] = useState<FrameSeverity | null>(null);
 
   const [snackbarVisible, setSnackbarVisible] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState('');
@@ -48,6 +50,7 @@ export const ImageDetectionScreen = ({ route }: any) => {
     setDetections([]);
     setInferenceTime(0);
     setHasAttempted(false);
+    setSeverity(null);
   };
 
   const handleCapture = async () => {
@@ -75,6 +78,7 @@ export const ImageDetectionScreen = ({ route }: any) => {
     try {
       const result = await OnnxInferenceService.detect(imageUri, cropId);
       setDetections(result.detections);
+      setSeverity(result.severity);
       console.log(result.detections);
       setInferenceTime(result.inferenceTime);
     } catch (err) {
@@ -120,6 +124,7 @@ export const ImageDetectionScreen = ({ route }: any) => {
           detections={detections}
           inferenceTime={inferenceTime}
           hasAttempted={hasAttempted}
+          severity={severity}
         />
 
       </ScrollView>

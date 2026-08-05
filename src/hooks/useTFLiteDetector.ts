@@ -9,6 +9,7 @@ import { useSharedValue } from 'react-native-reanimated';
 import RNFS from 'react-native-fs';
 import { Detection } from '../utils/tflitePostprocess';
 import { CropId, getCropConfig } from '../constants/crops';
+import { addDosageToHistory, calculateFrameSeverity, FrameSeverity } from '../utils/severityEstimation';
 
 type TensorflowState =
   | { state: 'loading'; model: undefined }
@@ -83,7 +84,7 @@ const MODEL_HEIGHT = 640;
 // This is the camera analysis resolution, not the model input resolution.
 // The frame is still resized to 640x640 below.
 const FRAME_RESOLUTION = { width: 640, height: 480 };
-type WorkletDetection = Pick<Detection, 'classId' | 'confidence' | 'x' | 'y' | 'w' | 'h'>;
+type WorkletDetection = Pick<Detection, 'classId' | 'confidence' | 'x' | 'y' | 'w' | 'h' | 'infectionRatio'>;
 type InputBuffer = Float32Array | Uint8Array | Int8Array;
 
 const getInputSpec = (shape: number[] | undefined) => {
@@ -111,12 +112,15 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
   const [detections, setDetections] = useState<Detection[]>([]);
   const [isDetecting, setIsDetecting] = useState(false);
   const [debugInfo, setDebugInfo] = useState('Loading model...');
+  const [severity, setSeverity] = useState<FrameSeverity>(() => calculateFrameSeverity([]));
   const [metrics, setMetrics] = useState({ fps: 0, inferenceTime: 0 });
   const frameCountRef = useRef(0);
   const lastFpsTimeRef = useRef(Date.now());
   const lastInferenceTime = useSharedValue(0);
   const lastNoLeafReport = useSharedValue(0);
   const isProcessing = useSharedValue(false);
+  const regionDetectionsRef = useRef<Detection[]>([]);
+  const dosageHistoryRef = useRef<number[]>([]);
   const vegetationMask = useMemo(() => new Uint8Array(20 * 20), []);
   const visitedVegetation = useMemo(() => new Uint8Array(20 * 20), []);
   const vegetationStack = useMemo(() => new Int32Array(20 * 20), []);
@@ -211,6 +215,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         h: result.h,
         width: result.w,
         height: result.h,
+        infectionRatio: result.infectionRatio,
       });
     };
 
@@ -218,7 +223,13 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     // result in each half for its row summary while the overlay renders all.
     for (const result of results) appendResult(result);
 
+    regionDetectionsRef.current = nextDetections;
     setDetections(nextDetections);
+    const frameSeverity = calculateFrameSeverity(nextDetections);
+    setSeverity({
+      ...frameSeverity,
+      smoothedDosagePct: addDosageToHistory(dosageHistoryRef.current, frameSeverity.dosagePct),
+    });
     setDebugInfo(debugMessage);
 
     const now = Date.now();
@@ -521,6 +532,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         y: number;
         w: number;
         h: number;
+        infectionRatio: number;
       }> = [];
       const classStart = outputChannelCount - numClasses;
 
@@ -575,7 +587,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         // reports when the pixel buffer is presented mirrored, so compensate
         // before assigning a detection to the left or right row.
         const displayX = frame.isMirrored ? 1 - x : x;
-        const candidate = { classId, confidence, x: displayX, y, w, h };
+        const candidate = { classId, confidence, x: displayX, y, w, h, infectionRatio: 0 };
         if (candidates.length < MAX_CANDIDATES) {
           candidates.push(candidate);
         } else {
@@ -620,7 +632,196 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
           rightCandidate = candidate;
         }
       }
-      const results: WorkletDetection[] = selected.map(candidate => ({ ...candidate }));
+      // Estimate diseased pixels inside each final box on the model tensor.
+      // This is the same HSV/leaf-mask/adaptive-threshold idea as the Python
+      // implementation, sampled at 32x32 so thin leaf-miner trails are not
+      // erased by downsampling. It does not copy a camera frame
+      // back to JavaScript or stall the camera thread.
+      const computeLiveInfectionRatio = (boxX: number, boxY: number, boxW: number, boxH: number, className: string) => {
+        'worklet';
+        if (className.toLowerCase().includes('healthy')) return 0;
+        const key = className.toLowerCase().replace(/\s+/g, '_');
+        const gridSize = 32;
+        const size = gridSize * gridSize;
+        const gray = new Float32Array(size);
+        const hues = new Float32Array(size);
+        const saturations = new Float32Array(size);
+        const values = new Float32Array(size);
+        const leaf = new Uint8Array(size);
+        const baseLeaf = new Uint8Array(size);
+        const disease = new Uint8Array(size);
+        const modelSpecPlaneSize = inputSpec.width * inputSpec.height;
+        const readModelChannel = (modelX: number, modelY: number, channel: number) => {
+          const pixel = modelY * inputSpec.width + modelX;
+          const offset = inputSpec.channelFirst
+            ? channel * modelSpecPlaneSize + pixel
+            : pixel * 3 + channel;
+          const raw = input[offset];
+          if (inputDataType === 'uint8') return raw / 255;
+          if (inputDataType === 'int8') return (raw + 128) / 255;
+          return raw;
+        };
+
+        for (let gy = 0; gy < gridSize; gy += 1) {
+          for (let gx = 0; gx < gridSize; gx += 1) {
+            const nx = Math.max(0, Math.min(1, boxX - boxW / 2 + ((gx + 0.5) / gridSize) * boxW));
+            const ny = Math.max(0, Math.min(1, boxY - boxH / 2 + ((gy + 0.5) / gridSize) * boxH));
+            const modelX = Math.min(inputSpec.width - 1, Math.floor(nx * inputSpec.width));
+            const modelY = Math.min(inputSpec.height - 1, Math.floor(ny * inputSpec.height));
+            const index = gy * gridSize + gx;
+            const red = readModelChannel(modelX, modelY, 0);
+            const green = readModelChannel(modelX, modelY, 1);
+            const blue = readModelChannel(modelX, modelY, 2);
+            const maxChannel = Math.max(red, green, blue);
+            const minChannel = Math.min(red, green, blue);
+            const delta = maxChannel - minChannel;
+            let hue = 0;
+            if (delta > 0) {
+              if (maxChannel === red) hue = ((green - blue) / delta) % 6;
+              else if (maxChannel === green) hue = (blue - red) / delta + 2;
+              else hue = (red - green) / delta + 4;
+              hue *= 30;
+              if (hue < 0) hue += 180;
+            }
+            const saturation = maxChannel === 0 ? 0 : (delta / maxChannel) * 255;
+            const value = maxChannel * 255;
+            hues[index] = hue;
+            saturations[index] = saturation;
+            values[index] = value;
+            gray[index] = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+            baseLeaf[index] = hue >= 20 && hue <= 95 && saturation >= 20 && value >= 20 ? 1 : 0;
+          }
+        }
+
+        const isLeafMiner = key.includes('leaf_miner');
+        const isMosaic = key.includes('mosaic');
+        const isSpotDisease = key.includes('early_blight') || key.includes('late_blight');
+        const isSpiderMite = key.includes('spider_mites');
+        const isLeafMold = key.includes('leaf_mold');
+        const isBrightDisease = key.includes('yellow_leaf_curl') || isLeafMold || isSpiderMite;
+        const isDarkDisease = !isBrightDisease && !isLeafMiner && !isMosaic;
+
+        const diseaseColor = (index: number) => {
+          const hue = hues[index];
+          const saturation = saturations[index];
+          const value = values[index];
+          const yellowBrown = hue >= 0 && hue <= 35 && saturation >= 30 && value >= 20 && value <= 220;
+          if (key.includes('septoria')) return (hue >= 5 && hue <= 40 && saturation >= 40 && value >= 20 && value <= 220) || (hue <= 45 && saturation >= 20 && value <= 130);
+          if (key.includes('early_blight')) return (hue >= 5 && hue <= 40 && saturation >= 45 && value >= 20 && value <= 220) || (hue <= 45 && saturation >= 20 && value >= 20 && value <= 200);
+          if (key.includes('late_blight')) return hue >= 0 && hue <= 45 && saturation >= 25 && value >= 15 && value <= 190;
+          if (key.includes('leaf_mold')) return hue >= 15 && hue <= 40 && saturation >= 30 && saturation <= 180 && value >= 50 && value <= 220;
+          if (key.includes('yellow_leaf_curl')) return hue >= 15 && hue <= 40 && saturation >= 70 && value >= 100;
+          if (key.includes('cordana')) return yellowBrown || (hue <= 35 && saturation >= 20 && value <= 120);
+          if (key.includes('pestalotiopsis')) return hue <= 45 && saturation >= 30 && value <= 190;
+          if (key.includes('sigatoka')) return hue <= 50 && saturation >= 25 && value <= 200;
+          if (isLeafMiner || isMosaic || isSpiderMite) return false;
+          return yellowBrown || (saturation >= 20 && value <= 110);
+        };
+        const radius = 4;
+        for (let y = 0; y < gridSize; y += 1) {
+          for (let x = 0; x < gridSize; x += 1) {
+            const index = y * gridSize + x;
+            let sum = 0;
+            let count = 0;
+            for (let dy = -radius; dy <= radius; dy += 1) {
+              for (let dx = -radius; dx <= radius; dx += 1) {
+                const nx = x + dx;
+                const ny = y + dy;
+                if (nx >= 0 && nx < gridSize && ny >= 0 && ny < gridSize) {
+                  sum += gray[ny * gridSize + nx];
+                  count += 1;
+                }
+              }
+            }
+            const local = sum / Math.max(1, count);
+            const localContrast = Math.abs(gray[index] - local);
+            let hasGreenNeighbour = false;
+            if ((isLeafMiner || isSpotDisease || isSpiderMite || isLeafMold) && baseLeaf[index] === 0) {
+              for (let dy = -1; dy <= 1 && !hasGreenNeighbour; dy += 1) {
+                for (let dx = -1; dx <= 1; dx += 1) {
+                  const nx = x + dx;
+                  const ny = y + dy;
+                  if (nx >= 0 && nx < gridSize && ny >= 0 && ny < gridSize && baseLeaf[ny * gridSize + nx] !== 0) {
+                    hasGreenNeighbour = true;
+                    break;
+                  }
+                }
+              }
+            }
+            const paleLeafMinerTrail = isLeafMiner
+              && hasGreenNeighbour
+              && saturations[index] < 110
+              && values[index] > 100
+              && localContrast > 0.03;
+            const paleSymptom = paleLeafMinerTrail || ((isSpiderMite || isLeafMold)
+              && (baseLeaf[index] !== 0 || hasGreenNeighbour)
+              && saturations[index] < 140
+              && values[index] > 100
+              && localContrast > 0.025);
+            const neutralBlightSpot = isSpotDisease
+              && (baseLeaf[index] !== 0 || hasGreenNeighbour)
+              && saturations[index] <= 130
+              && values[index] >= 35
+              && values[index] <= 230
+              && localContrast > 0.025;
+            leaf[index] = baseLeaf[index] !== 0 || paleSymptom || neutralBlightSpot ? 1 : 0;
+            const adaptiveDisease = isBrightDisease
+              ? baseLeaf[index] !== 0 && gray[index] > local + (5 / 255)
+              : isDarkDisease && gray[index] < local - (5 / 255);
+            disease[index] = diseaseColor(index)
+              || adaptiveDisease
+              || paleSymptom
+              || neutralBlightSpot
+              || (isMosaic && baseLeaf[index] !== 0 && localContrast > 0.04)
+              ? 1
+              : 0;
+          }
+        }
+        const morphology = (source: Uint8Array, dilate: boolean) => {
+          const result = new Uint8Array(size);
+          for (let y = 0; y < gridSize; y += 1) {
+            for (let x = 0; x < gridSize; x += 1) {
+              let value = dilate ? 0 : 1;
+              for (let dy = -1; dy <= 1; dy += 1) {
+                for (let dx = -1; dx <= 1; dx += 1) {
+                  const nx = x + dx;
+                  const ny = y + dy;
+                  const sample = nx >= 0 && nx < gridSize && ny >= 0 && ny < gridSize
+                    ? source[ny * gridSize + nx]
+                    : 0;
+                  value = dilate ? Math.max(value, sample) : Math.min(value, sample);
+                }
+              }
+              result[y * gridSize + x] = value;
+            }
+          }
+          return result;
+        };
+        const opened = morphology(morphology(disease, false), true);
+        // At the sampled resolution, a leaf-miner trail can be only one cell
+        // wide. Preserve those cells instead of eroding the complete trail.
+        const cleaned = isLeafMiner ? disease : morphology(morphology(opened, true), false);
+        let leafPixels = 0;
+        let diseasePixels = 0;
+        for (let index = 0; index < size; index += 1) {
+          if (leaf[index] !== 0) {
+            leafPixels += 1;
+            if (cleaned[index] !== 0) diseasePixels += 1;
+          }
+        }
+        return leafPixels === 0 ? 0 : Math.max(0, Math.min(1, diseasePixels / leafPixels));
+      };
+      const selectedWithSeverity = selected.map(candidate => ({
+        ...candidate,
+        infectionRatio: computeLiveInfectionRatio(
+          frame.isMirrored ? 1 - candidate.x : candidate.x,
+          candidate.y,
+          candidate.w,
+          candidate.h,
+          classNames[candidate.classId] ?? '',
+        ),
+      }));
+      const results: WorkletDetection[] = selectedWithSeverity.map(candidate => ({ ...candidate }));
       const totalDets = candidates.length;
 
       const debugMessage =
@@ -678,6 +879,8 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       setDebugInfo('Starting detection...');
     } else {
       setDetections([]);
+      dosageHistoryRef.current = [];
+      setSeverity(calculateFrameSeverity([]));
       setMetrics({ fps: 0, inferenceTime: 0 });
       setDebugInfo('Detection stopped.');
     }
@@ -687,6 +890,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     isReady: tensorflow.state === 'loaded',
     isDetecting,
     detections,
+    severity,
     metrics,
     frameOutput,
     setDetecting,

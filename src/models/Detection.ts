@@ -8,4 +8,6 @@ export interface Detection {
   height: number;
   w: number;
   h: number;
+  /** Estimated diseased-pixel ratio inside this detected leaf box. */
+  infectionRatio?: number;
 }

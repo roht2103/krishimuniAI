@@ -14,6 +14,7 @@ import { LanguageToggle } from '../components/LanguageToggle';
 import { useTFLiteDetector } from '../hooks/useTFLiteDetector';
 import { useLanguage } from '../i18n/LanguageContext';
 import { CropId, getCropConfig } from '../constants/crops';
+import { calculateFrameSeverity } from '../utils/severityEstimation';
 
 export const LiveDetectionScreen = ({ route }: any) => {
   const { t, diseaseName } = useLanguage();
@@ -34,6 +35,12 @@ export const LiveDetectionScreen = ({ route }: any) => {
   } = useTFLiteDetector(cropId);
   const leftDetections = detections.filter(detection => detection.x < 0.5);
   const rightDetections = detections.filter(detection => detection.x >= 0.5);
+  const leftSeverity = calculateFrameSeverity(leftDetections);
+  const rightSeverity = calculateFrameSeverity(rightDetections);
+  const leftDisplayedSeverity = leftDetections.length > 0 ? leftSeverity.severity : t('na');
+  const rightDisplayedSeverity = rightDetections.length > 0 ? rightSeverity.severity : t('na');
+  const leftDisplayedDosage = leftDetections.length > 0 ? `${leftSeverity.dosagePct}%` : t('na');
+  const rightDisplayedDosage = rightDetections.length > 0 ? `${rightSeverity.dosagePct}%` : t('na');
   const leftDetection = leftDetections[0];
   const rightDetection = rightDetections[0];
   const leftHealthyLeaves = leftDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
@@ -127,8 +134,8 @@ export const LiveDetectionScreen = ({ route }: any) => {
           position="left"
           disease={leftDetection ? diseaseName(leftDetection.className) : t('scanning')}
           confidence={leftDetection ? `${Math.round(leftDetection.confidence * 100)}%` : '--'}
-          severity={t('na')}
-          dosage={t('na')}
+          severity={leftDisplayedSeverity}
+          dosage={leftDisplayedDosage}
           healthyLeaves={leftHealthyLeaves}
           infectedLeaves={leftDetections.length - leftHealthyLeaves}
         />
@@ -139,8 +146,8 @@ export const LiveDetectionScreen = ({ route }: any) => {
           position="right"
           disease={rightDetection ? diseaseName(rightDetection.className) : t('scanning')}
           confidence={rightDetection ? `${Math.round(rightDetection.confidence * 100)}%` : '--'}
-          severity={t('na')}
-          dosage={t('na')}
+          severity={rightDisplayedSeverity}
+          dosage={rightDisplayedDosage}
           healthyLeaves={rightHealthyLeaves}
           infectedLeaves={rightDetections.length - rightHealthyLeaves}
         />
