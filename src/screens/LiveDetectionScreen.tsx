@@ -15,6 +15,7 @@ import { useTFLiteDetector } from '../hooks/useTFLiteDetector';
 import { useLanguage } from '../i18n/LanguageContext';
 import { CropId } from '../constants/crops';
 import { calculateFrameSeverity } from '../utils/severityEstimation';
+import { BluetoothStatusButton } from '../components/BluetoothStatusButton';
 
 export const LiveDetectionScreen = ({ route }: any) => {
   const { t, diseaseName } = useLanguage();
@@ -115,7 +116,8 @@ export const LiveDetectionScreen = ({ route }: any) => {
           <Icon name="arrow-left" size={28} color="#FFFFFF" />
         </TouchableOpacity>
 
-        <View style={styles.languageToggle} pointerEvents="box-none">
+        <View style={styles.topRightControls} pointerEvents="box-none">
+          <BluetoothStatusButton onPress={() => navigation.navigate('EbullConnection' as never)} />
           <LanguageToggle />
         </View>
 
@@ -208,10 +210,13 @@ const styles = StyleSheet.create({
     zIndex: 40,
     elevation: 100,
   },
-  languageToggle: {
+  topRightControls: {
     position: 'absolute',
     top: 35,
     right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     zIndex: 40,
     elevation: 100,
   },

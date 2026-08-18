@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { HomeScreen } from '../screens/HomeScreen';
 import { ImageDetectionScreen } from '../screens/ImageDetectionScreen';
 import { LiveDetectionScreen } from '../screens/LiveDetectionScreen';
+import { EbullConnectionScreen } from '../screens/EbullConnectionScreen';
 import { colors } from '../theme/colors';
 import { useLanguage } from '../i18n/LanguageContext';
 import { LanguageToggle } from '../components/LanguageToggle';
@@ -40,6 +41,11 @@ export const AppNavigator = () => {
         name="LiveDetection" 
         component={LiveDetectionScreen} 
         options={{ headerShown: false, orientation: 'landscape' }} 
+      />
+      <Stack.Screen
+        name="EbullConnection"
+        component={EbullConnectionScreen}
+        options={{ title: t('connectEbull'), headerRight: renderLanguageToggle }}
       />
     </Stack.Navigator>
   );
