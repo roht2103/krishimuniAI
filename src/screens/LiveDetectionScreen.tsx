@@ -13,13 +13,12 @@ import { PermissionView } from '../components/PermissionView';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { useTFLiteDetector } from '../hooks/useTFLiteDetector';
 import { useLanguage } from '../i18n/LanguageContext';
-import { CropId, getCropConfig } from '../constants/crops';
+import { CropId } from '../constants/crops';
 import { calculateFrameSeverity } from '../utils/severityEstimation';
 
 export const LiveDetectionScreen = ({ route }: any) => {
   const { t, diseaseName } = useLanguage();
   const cropId: CropId = route?.params?.crop ?? 'tomato';
-  const crop = getCropConfig(cropId);
   const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
   const [isCameraReady, setIsCameraReady] = useState<boolean>(false);
@@ -30,6 +29,8 @@ export const LiveDetectionScreen = ({ route }: any) => {
     isReady: isTFLiteReady,
     isDetecting,
     detections,
+    metrics,
+    quality,
     frameOutput,
     setDetecting,
   } = useTFLiteDetector(cropId);
@@ -119,14 +120,28 @@ export const LiveDetectionScreen = ({ route }: any) => {
         </View>
 
         <View style={styles.cropBadge}>
-          <Text style={styles.cropBadgeText}>{`${t('selectedCrop')}: ${crop.label}`}</Text>
+          <Text style={styles.cropBadgeText}>{`${t('selectedCrop')}: ${t(cropId)}`}</Text>
         </View>
 
         <StatusCard
           cameraReady={isCameraReady}
           modelReady={isTFLiteReady}
           isDetecting={isDetecting}
+          fps={metrics.fps}
         />
+
+        {isDetecting && quality.status !== 'good' && (
+          <View style={styles.qualityBadge} pointerEvents="none">
+            <Icon name={quality.status === 'no-leaf' ? 'leaf-off' : 'camera-alert'} size={16} color="#FFEB3B" />
+            <Text style={styles.qualityText}>
+              {quality.status === 'no-leaf'
+                ? t('moveCloser')
+                : quality.status === 'low-light'
+                  ? t('moreLight')
+                  : t('reduceGlare')}
+            </Text>
+          </View>
+        )}
 
         {/* Left Row Info */}
         <RowInfoCard
@@ -212,6 +227,24 @@ const styles = StyleSheet.create({
   },
   cropBadgeText: {
     color: '#00b418',
+    fontWeight: '700',
+  },
+  qualityBadge: {
+    position: 'absolute',
+    top: 118,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    zIndex: 35,
+  },
+  qualityText: {
+    color: '#FFEB3B',
+    fontSize: 12,
     fontWeight: '700',
   },
   debugOverlay: {

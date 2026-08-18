@@ -6,12 +6,19 @@ import { LanguageToggle } from '../components/LanguageToggle';
 import { colors } from '../theme/colors';
 import { useLanguage } from '../i18n/LanguageContext';
 import { CropId } from '../constants/crops';
+import { preloadTfliteModel } from '../hooks/useTFLiteDetector';
 
 export const HomeScreen = ({ navigation }: any) => {
   const { t } = useLanguage();
 
   const selectCropAndNavigate = (screenName: string) => {
     const navigateWithCrop = (crop: CropId) => {
+      // Begin loading as soon as the farmer picks a crop. The live screen
+      // shares this promise, so navigation and model loading happen in
+      // parallel instead of making the farmer wait after the camera opens.
+      if (screenName === 'LiveDetection') {
+        preloadTfliteModel(crop).catch(() => undefined);
+      }
       navigation.navigate(screenName, { crop });
     };
 

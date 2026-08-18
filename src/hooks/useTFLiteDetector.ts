@@ -87,6 +87,14 @@ const FRAME_RESOLUTION = { width: 640, height: 480 };
 type WorkletDetection = Pick<Detection, 'classId' | 'confidence' | 'x' | 'y' | 'w' | 'h' | 'infectionRatio'>;
 type InputBuffer = Float32Array | Uint8Array | Int8Array;
 
+export type FrameQualityStatus = 'good' | 'no-leaf' | 'low-light' | 'overexposed';
+
+export interface FrameQuality {
+  status: FrameQualityStatus;
+  vegetationRatio: number;
+  brightness: number;
+}
+
 const getInputSpec = (shape: number[] | undefined) => {
   // Ultralytics exports are normally NHWC, but some TFLite conversions keep
   // the NCHW layout. Read the model metadata instead of assuming 640x640.
@@ -102,28 +110,97 @@ const getInputSpec = (shape: number[] | undefined) => {
   return { width: MODEL_WIDTH, height: MODEL_HEIGHT, channelFirst: false };
 };
 
+const detectionIoU = (a: Detection, b: Detection) => {
+  const left = Math.max(a.x - a.w / 2, b.x - b.w / 2);
+  const top = Math.max(a.y - a.h / 2, b.y - b.h / 2);
+  const right = Math.min(a.x + a.w / 2, b.x + b.w / 2);
+  const bottom = Math.min(a.y + a.h / 2, b.y + b.h / 2);
+  const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
+  const union = a.w * a.h + b.w * b.h - intersection;
+  return union > 0 ? intersection / union : 0;
+};
+
+const smoothDetections = (previous: Detection[], current: Detection[]) => {
+  const usedPrevious = new Set<number>();
+  const positionAlpha = 0.45;
+  const confidenceAlpha = 0.35;
+
+  return current.map(detection => {
+    let matchIndex = -1;
+    let bestIoU = 0.25;
+    for (let index = 0; index < previous.length; index += 1) {
+      if (usedPrevious.has(index) || previous[index].classId !== detection.classId) continue;
+      const overlap = detectionIoU(previous[index], detection);
+      if (overlap > bestIoU) {
+        bestIoU = overlap;
+        matchIndex = index;
+      }
+    }
+    if (matchIndex < 0) return detection;
+
+    usedPrevious.add(matchIndex);
+    const old = previous[matchIndex];
+    return {
+      ...detection,
+      x: old.x * (1 - positionAlpha) + detection.x * positionAlpha,
+      y: old.y * (1 - positionAlpha) + detection.y * positionAlpha,
+      w: old.w * (1 - positionAlpha) + detection.w * positionAlpha,
+      h: old.h * (1 - positionAlpha) + detection.h * positionAlpha,
+      width: old.width * (1 - positionAlpha) + detection.width * positionAlpha,
+      height: old.height * (1 - positionAlpha) + detection.height * positionAlpha,
+      confidence: old.confidence * (1 - confidenceAlpha) + detection.confidence * confidenceAlpha,
+      infectionRatio: old.infectionRatio == null || detection.infectionRatio == null
+        ? detection.infectionRatio
+        : old.infectionRatio * (1 - confidenceAlpha) + detection.infectionRatio * confidenceAlpha,
+    };
+  });
+};
+
 export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
   const crop = getCropConfig(cropId);
   const classNames = crop.classNames;
   const numClasses = classNames.length;
   const confidenceThreshold = crop.confidenceThreshold;
+  const classConfidenceThresholds = useMemo(
+    () => classNames.map(className => crop.classConfidenceThresholds?.[className] ?? confidenceThreshold),
+    [classNames, crop.classConfidenceThresholds, confidenceThreshold],
+  );
   const vegetationThreshold = crop.vegetationThreshold;
   const boxVegetationThreshold = crop.boxVegetationThreshold;
+  const healthyBoxVegetationThreshold = crop.healthyBoxVegetationThreshold ?? boxVegetationThreshold;
   const [detections, setDetections] = useState<Detection[]>([]);
   const [isDetecting, setIsDetecting] = useState(false);
   const [debugInfo, setDebugInfo] = useState('Loading model...');
   const [severity, setSeverity] = useState<FrameSeverity>(() => calculateFrameSeverity([]));
+  const [quality, setQuality] = useState<FrameQuality>({ status: 'no-leaf', vegetationRatio: 0, brightness: 0 });
   const [metrics, setMetrics] = useState({ fps: 0, inferenceTime: 0 });
   const frameCountRef = useRef(0);
   const lastFpsTimeRef = useRef(Date.now());
   const lastInferenceTime = useSharedValue(0);
   const lastNoLeafReport = useSharedValue(0);
   const isProcessing = useSharedValue(false);
-  const regionDetectionsRef = useRef<Detection[]>([]);
+  const regionDetectionsRef = useRef<{ left: Detection[]; right: Detection[] }>({ left: [], right: [] });
+  const stabilizedDetectionsRef = useRef<Detection[]>([]);
+  const missedDetectionFramesRef = useRef(0);
+  const analysisRegion = useSharedValue(0);
   const dosageHistoryRef = useRef<number[]>([]);
   const vegetationMask = useMemo(() => new Uint8Array(20 * 20), []);
   const visitedVegetation = useMemo(() => new Uint8Array(20 * 20), []);
   const vegetationStack = useMemo(() => new Int32Array(20 * 20), []);
+  // Reuse the 32x32 severity workspace across boxes and frames. Allocating
+  // seven arrays plus morphology buffers for every detection can trigger a
+  // long-running Android GC pause after a minute of live scanning.
+  const liveSeverityScratch = useMemo(() => ({
+    gray: new Float32Array(32 * 32),
+    hues: new Float32Array(32 * 32),
+    saturations: new Float32Array(32 * 32),
+    values: new Float32Array(32 * 32),
+    leaf: new Uint8Array(32 * 32),
+    baseLeaf: new Uint8Array(32 * 32),
+    disease: new Uint8Array(32 * 32),
+    morphologyA: new Uint8Array(32 * 32),
+    morphologyB: new Uint8Array(32 * 32),
+  }), []);
 
   const [tensorflow, setTensorflow] = useState<TensorflowState>(() => (
     cachedTfliteModels.get(cropId) != null
@@ -198,13 +275,15 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     inferenceMs: number,
     resizeMs: number,
     debugMessage: string,
+    frameQuality?: FrameQuality,
+    regionIndex = 0,
   ) => {
     const nextDetections: Detection[] = [];
 
     const appendResult = (result: WorkletDetection | null) => {
       if (result == null || result.classId < 0 || result.classId >= numClasses) return;
       const confidence = Math.max(0, Math.min(1, result.confidence));
-      if (confidence < confidenceThreshold) return;
+      if (confidence < (classConfidenceThresholds[result.classId] ?? confidenceThreshold)) return;
       nextDetections.push({
         classId: result.classId,
         className: classNames[result.classId] ?? `Class ${result.classId}`,
@@ -223,13 +302,31 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     // result in each half for its row summary while the overlay renders all.
     for (const result of results) appendResult(result);
 
-    regionDetectionsRef.current = nextDetections;
-    setDetections(nextDetections);
-    const frameSeverity = calculateFrameSeverity(nextDetections);
+    if (regionIndex === 0) regionDetectionsRef.current.left = nextDetections;
+    else regionDetectionsRef.current.right = nextDetections;
+    const mergedDetections = [
+      ...regionDetectionsRef.current.left,
+      ...regionDetectionsRef.current.right,
+    ];
+
+    let stabilizedDetections: Detection[];
+    if (mergedDetections.length === 0) {
+      missedDetectionFramesRef.current += 1;
+      stabilizedDetections = missedDetectionFramesRef.current <= 1
+        ? stabilizedDetectionsRef.current
+        : [];
+    } else {
+      missedDetectionFramesRef.current = 0;
+      stabilizedDetections = smoothDetections(stabilizedDetectionsRef.current, mergedDetections);
+    }
+    stabilizedDetectionsRef.current = stabilizedDetections;
+    setDetections(stabilizedDetections);
+    const frameSeverity = calculateFrameSeverity(stabilizedDetections);
     setSeverity({
       ...frameSeverity,
       smoothedDosagePct: addDosageToHistory(dosageHistoryRef.current, frameSeverity.dosagePct),
     });
+    if (frameQuality != null) setQuality(frameQuality);
     setDebugInfo(debugMessage);
 
     const now = Date.now();
@@ -244,7 +341,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     } else {
       setMetrics(previous => ({ ...previous, inferenceTime: Math.round(inferenceMs) }));
     }
-  }, [numClasses, classNames, confidenceThreshold]);
+  }, [numClasses, classNames, classConfidenceThresholds, confidenceThreshold]);
 
   const onFrame = useCallback((frame: Frame) => {
     'worklet';
@@ -261,6 +358,8 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     }
     lastInferenceTime.value = now;
     isProcessing.value = true;
+    const regionIndex = analysisRegion.value;
+    analysisRegion.value = regionIndex === 0 ? 1 : 0;
 
     try {
       if (!frame.hasPixelBuffer) {
@@ -270,6 +369,13 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
 
       const sourceWidth = frame.width;
       const sourceHeight = frame.height;
+      // The phone is mounted between the two crop rows. Analyze one half at
+      // a time so each row gets the model's full input resolution instead of
+      // both rows competing for pixels in one wide frame. Alternating keeps
+      // the camera thread bounded while the JS side retains the last result
+      // for the other row.
+      const regionLeft = regionIndex === 0 ? 0 : Math.floor(sourceWidth / 2);
+      const regionWidth = Math.max(1, sourceWidth - regionLeft);
       const planar = frame.isPlanar;
       let channels = 4;
       let pixels: Uint8Array | undefined;
@@ -355,21 +461,26 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       // Check a small sample before allocating the 4.9 MB model tensor.
       let vegetationSamples = 0;
       let sampleCount = 0;
+      let brightnessSum = 0;
       vegetationMask.fill(0);
-      for (let y = 0; y < inputSpec.height; y += 32) {
-        for (let x = 0; x < inputSpec.width; x += 32) {
-          const sourceX = Math.min(sourceWidth - 1, Math.floor(x * sourceWidth / inputSpec.width));
-          const sourceY = Math.min(sourceHeight - 1, Math.floor(y * sourceHeight / inputSpec.height));
+      const sourceSampleStep = 24;
+      for (let sourceY = 0; sourceY < sourceHeight; sourceY += sourceSampleStep) {
+        for (let sourceX = regionLeft; sourceX < regionLeft + regionWidth; sourceX += sourceSampleStep) {
+          const sampleRed = readSourceChannel(sourceX, sourceY, 0);
+          const sampleGreen = readSourceChannel(sourceX, sourceY, 1);
+          const sampleBlue = readSourceChannel(sourceX, sourceY, 2);
+          brightnessSum += sampleRed * 0.2126 + sampleGreen * 0.7152 + sampleBlue * 0.0722;
           if (isVegetationPixel(sourceX, sourceY)) {
             vegetationSamples += 1;
-            const gridX = Math.min(19, Math.floor(x * 20 / inputSpec.width));
-            const gridY = Math.min(19, Math.floor(y * 20 / inputSpec.height));
+            const gridX = Math.min(19, Math.floor((sourceX - regionLeft) * 20 / regionWidth));
+            const gridY = Math.min(19, Math.floor(sourceY * 20 / sourceHeight));
             vegetationMask[gridY * 20 + gridX] = 1;
           }
           sampleCount += 1;
         }
       }
       const vegetationRatio = vegetationSamples / sampleCount;
+      const brightness = brightnessSum / Math.max(1, sampleCount);
       let largestVegetationCluster = 0;
       visitedVegetation.fill(0);
       const visited = visitedVegetation;
@@ -403,12 +514,38 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         }
         if (clusterSize > largestVegetationCluster) largestVegetationCluster = clusterSize;
       }
+      const qualityStatus: FrameQualityStatus = vegetationRatio < vegetationThreshold
+        || largestVegetationCluster < MIN_VEGETATION_CLUSTER
+        ? 'no-leaf'
+        : brightness < 0.16
+          ? 'low-light'
+          : brightness > 0.94
+            ? 'overexposed'
+            : 'good';
+      const frameQuality: FrameQuality = { status: qualityStatus, vegetationRatio, brightness };
       if (vegetationRatio < vegetationThreshold || largestVegetationCluster < MIN_VEGETATION_CLUSTER) {
         if (now - lastNoLeafReport.value >= 2000) {
           lastNoLeafReport.value = now;
           runOnJS(onResultsFromWorklet)(
             [], 0, 0, 0,
             `No leaf area detected (${Math.round(vegetationRatio * 100)}% vegetation, cluster ${largestVegetationCluster})`,
+            frameQuality,
+            regionIndex,
+          );
+        }
+        return;
+      }
+      // Do not feed severely under/over-exposed frames to the classifier. A
+      // quality message is more useful than a confident guess from clipped
+      // pixels, and skipping the interpreter also saves work in poor light.
+      if (qualityStatus === 'low-light' || qualityStatus === 'overexposed') {
+        if (now - lastNoLeafReport.value >= 2000) {
+          lastNoLeafReport.value = now;
+          runOnJS(onResultsFromWorklet)(
+            [], 0, 0, 0,
+            qualityStatus === 'low-light' ? 'Low light; move toward a brighter leaf' : 'Overexposed frame; reduce glare',
+            frameQuality,
+            regionIndex,
           );
         }
         return;
@@ -416,8 +553,14 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
 
       const resizeStart = Date.now();
       const input = inputBuffer;
-      const scaleX = sourceWidth / inputSpec.width;
-      const scaleY = sourceHeight / inputSpec.height;
+      // Preserve the camera aspect ratio. Stretching a 4:3 frame to a square
+      // makes leaves at the two row edges unnaturally wide and hurts detector
+      // calibration. The model receives a gray letterbox instead.
+      const letterboxScale = Math.min(inputSpec.width / regionWidth, inputSpec.height / sourceHeight);
+      const resizedWidth = regionWidth * letterboxScale;
+      const resizedHeight = sourceHeight * letterboxScale;
+      const letterboxPadX = (inputSpec.width - resizedWidth) / 2;
+      const letterboxPadY = (inputSpec.height - resizedHeight) / 2;
       const modelPlaneSize = inputSpec.width * inputSpec.height;
       const writeInput = (offset: number, value: number) => {
         if (inputDataType === 'uint8') {
@@ -441,15 +584,23 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       };
       
       for (let y = 0; y < inputSpec.height; y += 1) {
-        const sourceY = Math.min(sourceHeight - 1, Math.floor(y * scaleY));
-        const sourceRow = sourceY * stride;
         const destinationRow = y * inputSpec.width * 3;
 
         for (let x = 0; x < inputSpec.width; x += 1) {
-          const sourceX = Math.min(sourceWidth - 1, Math.floor(x * scaleX));
           const destinationOffset = inputSpec.channelFirst
             ? y * inputSpec.width + x
             : destinationRow + (x * 3);
+          const insideImage = x >= letterboxPadX
+            && x < letterboxPadX + resizedWidth
+            && y >= letterboxPadY
+            && y < letterboxPadY + resizedHeight;
+          if (!insideImage) {
+            setPixel(destinationOffset, 114 / 255, 114 / 255, 114 / 255);
+            continue;
+          }
+          const sourceX = Math.min(regionLeft + regionWidth - 1, Math.max(regionLeft, regionLeft + Math.floor((x - letterboxPadX) / letterboxScale)));
+          const sourceY = Math.min(sourceHeight - 1, Math.max(0, Math.floor((y - letterboxPadY) / letterboxScale)));
+          const sourceRow = sourceY * stride;
 
           if (planar) {
             const uvX = Math.min(uvWidth - 1, Math.floor(sourceX * uvWidth / sourceWidth));
@@ -490,7 +641,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       const inferenceMs = Date.now() - inferenceStart;
 
       if (outputs.length === 0) {
-        runOnJS(onResultsFromWorklet)([], 0, inferenceMs, resizeMs, 'Model returned no output tensors');
+        runOnJS(onResultsFromWorklet)([], 0, inferenceMs, resizeMs, 'Model returned no output tensors', undefined, regionIndex);
         return;
       }
 
@@ -548,24 +699,36 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         }
         const objectness = classStart === 5 ? toProbability(readOutput(4, anchor)) : 1;
         const confidence = classConfidence * objectness;
-        if (classId < 0 || confidence < confidenceThreshold) continue;
+        if (classId < 0 || confidence < (classConfidenceThresholds[classId] ?? confidenceThreshold)) continue;
 
         const rawX = readOutput(0, anchor);
         const rawY = readOutput(1, anchor);
         const rawW = Math.abs(readOutput(2, anchor));
         const rawH = Math.abs(readOutput(3, anchor));
         const coordinatesAreNormalized = Math.max(rawW, rawH, Math.abs(rawX), Math.abs(rawY)) <= 1.5;
-        const x = rawX / (coordinatesAreNormalized ? 1 : inputSpec.width);
-        const y = rawY / (coordinatesAreNormalized ? 1 : inputSpec.height);
-        const w = rawW / (coordinatesAreNormalized ? 1 : inputSpec.width);
-        const h = rawH / (coordinatesAreNormalized ? 1 : inputSpec.height);
+        const modelX = rawX * (coordinatesAreNormalized ? inputSpec.width : 1);
+        const modelY = rawY * (coordinatesAreNormalized ? inputSpec.height : 1);
+        const modelW = rawW * (coordinatesAreNormalized ? inputSpec.width : 1);
+        const modelH = rawH * (coordinatesAreNormalized ? inputSpec.height : 1);
+        // Decode the local ROI back into full camera-frame coordinates so a
+        // left/right crop result remains attached to its own row.
+        const localCenterX = (modelX - letterboxPadX) / letterboxScale;
+        const localCenterY = (modelY - letterboxPadY) / letterboxScale;
+        const x = (regionLeft + localCenterX) / sourceWidth;
+        const y = localCenterY / sourceHeight;
+        const w = modelW / letterboxScale / sourceWidth;
+        const h = modelH / letterboxScale / sourceHeight;
         if (!Number.isFinite(x) || !Number.isFinite(y) || w < 0.02 || h < 0.02 || w > 1.2 || h > 1.2) continue;
 
         // A banana model can be overconfident on scenery. Check the centre of
         // each proposed box against the same vegetation mask used for the
         // frame gate. This rejects boxes over walls, screens and furniture
         // even when another leaf is visible elsewhere in the frame.
-        if (boxVegetationThreshold > 0) {
+        const isHealthyPrediction = (classNames[classId] ?? '').toLowerCase().includes('healthy');
+        const requiredBoxVegetation = isHealthyPrediction
+          ? healthyBoxVegetationThreshold
+          : boxVegetationThreshold;
+        if (requiredBoxVegetation > 0) {
           let boxVegetationSamples = 0;
           let boxSamples = 0;
           const boxLeft = x - w / 2;
@@ -580,7 +743,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
               boxSamples += 1;
             }
           }
-          if (boxVegetationSamples / boxSamples < boxVegetationThreshold) continue;
+          if (boxVegetationSamples / boxSamples < requiredBoxVegetation) continue;
         }
 
         // Frame coordinates must match the displayed preview. VisionCamera
@@ -604,14 +767,17 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       for (const candidate of candidates) {
         let keep = true;
         for (const existing of selected) {
-          if (existing.classId !== candidate.classId) continue;
           const left = Math.max(candidate.x - candidate.w / 2, existing.x - existing.w / 2);
           const top = Math.max(candidate.y - candidate.h / 2, existing.y - existing.h / 2);
           const right = Math.min(candidate.x + candidate.w / 2, existing.x + existing.w / 2);
           const bottom = Math.min(candidate.y + candidate.h / 2, existing.y + existing.h / 2);
           const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
           const union = candidate.w * candidate.h + existing.w * existing.h - intersection;
-          if (union > 0 && intersection / union > 0.45) {
+          const iouThreshold = existing.classId === candidate.classId ? 0.45 : 0.75;
+          // A single leaf should not simultaneously be reported as two
+          // diseases when boxes almost completely overlap. Different leaves
+          // can still overlap slightly, so cross-class suppression is stricter.
+          if (union > 0 && intersection / union > iouThreshold) {
             keep = false;
             break;
           }
@@ -643,13 +809,13 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         const key = className.toLowerCase().replace(/\s+/g, '_');
         const gridSize = 32;
         const size = gridSize * gridSize;
-        const gray = new Float32Array(size);
-        const hues = new Float32Array(size);
-        const saturations = new Float32Array(size);
-        const values = new Float32Array(size);
-        const leaf = new Uint8Array(size);
-        const baseLeaf = new Uint8Array(size);
-        const disease = new Uint8Array(size);
+        const gray = liveSeverityScratch.gray;
+        const hues = liveSeverityScratch.hues;
+        const saturations = liveSeverityScratch.saturations;
+        const values = liveSeverityScratch.values;
+        const leaf = liveSeverityScratch.leaf;
+        const baseLeaf = liveSeverityScratch.baseLeaf;
+        const disease = liveSeverityScratch.disease;
         const modelSpecPlaneSize = inputSpec.width * inputSpec.height;
         const readModelChannel = (modelX: number, modelY: number, channel: number) => {
           const pixel = modelY * inputSpec.width + modelX;
@@ -696,6 +862,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         const isLeafMiner = key.includes('leaf_miner');
         const isMosaic = key.includes('mosaic');
         const isSpotDisease = key.includes('early_blight') || key.includes('late_blight');
+        const isLateBlight = key.includes('late_blight');
         const isSpiderMite = key.includes('spider_mites');
         const isLeafMold = key.includes('leaf_mold');
         const isBrightDisease = key.includes('yellow_leaf_curl') || isLeafMold || isSpiderMite;
@@ -760,6 +927,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
               && localContrast > 0.025);
             const neutralBlightSpot = isSpotDisease
               && (baseLeaf[index] !== 0 || hasGreenNeighbour)
+              && saturations[index] >= (isLateBlight ? 25 : 0)
               && saturations[index] <= 130
               && values[index] >= 35
               && values[index] <= 230
@@ -777,8 +945,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
               : 0;
           }
         }
-        const morphology = (source: Uint8Array, dilate: boolean) => {
-          const result = new Uint8Array(size);
+        const morphology = (source: Uint8Array, dilate: boolean, result: Uint8Array) => {
           for (let y = 0; y < gridSize; y += 1) {
             for (let x = 0; x < gridSize; x += 1) {
               let value = dilate ? 0 : 1;
@@ -797,10 +964,12 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
           }
           return result;
         };
-        const opened = morphology(morphology(disease, false), true);
+        const opened = morphology(morphology(disease, false, liveSeverityScratch.morphologyA), true, liveSeverityScratch.morphologyB);
         // At the sampled resolution, a leaf-miner trail can be only one cell
         // wide. Preserve those cells instead of eroding the complete trail.
-        const cleaned = isLeafMiner ? disease : morphology(morphology(opened, true), false);
+        const cleaned = isLeafMiner || isSpotDisease
+          ? disease
+          : morphology(morphology(opened, true, liveSeverityScratch.morphologyA), false, liveSeverityScratch.morphologyB);
         let leafPixels = 0;
         let diseasePixels = 0;
         for (let index = 0; index < size; index += 1) {
@@ -811,23 +980,33 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         }
         return leafPixels === 0 ? 0 : Math.max(0, Math.min(1, diseasePixels / leafPixels));
       };
-      const selectedWithSeverity = selected.map(candidate => ({
-        ...candidate,
-        infectionRatio: computeLiveInfectionRatio(
-          frame.isMirrored ? 1 - candidate.x : candidate.x,
-          candidate.y,
-          candidate.w,
-          candidate.h,
-          classNames[candidate.classId] ?? '',
-        ),
-      }));
+      const selectedWithSeverity = selected.map(candidate => {
+        // Severity sampling reads the letterboxed model tensor. Convert the
+        // full-frame box back to local ROI coordinates before sampling it.
+        const sourceCenterX = frame.isMirrored ? 1 - candidate.x : candidate.x;
+        const localCenterX = (sourceCenterX * sourceWidth - regionLeft) / regionWidth;
+        const modelBoxX = (localCenterX * resizedWidth + letterboxPadX) / inputSpec.width;
+        const modelBoxY = (candidate.y * sourceHeight * letterboxScale + letterboxPadY) / inputSpec.height;
+        const modelBoxW = candidate.w * sourceWidth * letterboxScale / inputSpec.width;
+        const modelBoxH = candidate.h * sourceHeight * letterboxScale / inputSpec.height;
+        return {
+          ...candidate,
+          infectionRatio: computeLiveInfectionRatio(
+            modelBoxX,
+            modelBoxY,
+            modelBoxW,
+            modelBoxH,
+            classNames[candidate.classId] ?? '',
+          ),
+        };
+      });
       const results: WorkletDetection[] = selectedWithSeverity.map(candidate => ({ ...candidate }));
       const totalDets = candidates.length;
 
       const debugMessage =
         `Frame: ${sourceWidth}x${sourceHeight} | Channels: ${channels}\n`
         + `Tensor: ${output.length} | Layout: ${shapeIsChannelFirst ? 'channels-first' : 'anchors-first'} | Channels: ${outputChannelCount} | Anchors: ${anchors}\n`
-        + `Vegetation: ${Math.round(vegetationRatio * 100)}%\n`
+        + `ROI: ${regionIndex === 0 ? 'L' : 'R'} | Vegetation: ${Math.round(vegetationRatio * 100)}%\n`
         + `Resize: ${resizeMs}ms | Infer: ${inferenceMs}ms | Dets: ${totalDets}\n`
         + (leftCandidate != null
           ? `L: ${classNames[leftCandidate.classId] ?? `Class ${leftCandidate.classId}`} ${(leftCandidate.confidence * 100).toFixed(1)}%`
@@ -841,15 +1020,17 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
         inferenceMs,
         resizeMs,
         debugMessage,
+        frameQuality,
+        regionIndex,
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      runOnJS(onResultsFromWorklet)([], 0, 0, 0, `Frame processing error: ${message}`);
+      runOnJS(onResultsFromWorklet)([], 0, 0, 0, `Frame processing error: ${message}`, undefined, regionIndex);
     } finally {
       isProcessing.value = false;
       frame.dispose();
     }
-  }, [isDetecting, model, onResultsFromWorklet, outputShape, isProcessing, lastInferenceTime, lastNoLeafReport, inputBuffer, vegetationMask, visitedVegetation, vegetationStack, numClasses, classNames, confidenceThreshold, vegetationThreshold, boxVegetationThreshold, inputSpec.width, inputSpec.height, inputSpec.channelFirst, inputDataType]);
+  }, [isDetecting, model, onResultsFromWorklet, outputShape, isProcessing, lastInferenceTime, lastNoLeafReport, analysisRegion, inputBuffer, vegetationMask, visitedVegetation, vegetationStack, liveSeverityScratch, numClasses, classNames, classConfidenceThresholds, confidenceThreshold, vegetationThreshold, boxVegetationThreshold, healthyBoxVegetationThreshold, inputSpec.width, inputSpec.height, inputSpec.channelFirst, inputDataType]);
 
   const frameOutput = useFrameOutput({
     targetResolution: FRAME_RESOLUTION,
@@ -874,6 +1055,10 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     lastInferenceTime.value = 0;
     lastNoLeafReport.value = 0;
     isProcessing.value = false;
+    stabilizedDetectionsRef.current = [];
+    missedDetectionFramesRef.current = 0;
+    regionDetectionsRef.current = { left: [], right: [] };
+    analysisRegion.value = 0;
 
     if (detecting) {
       setDebugInfo('Starting detection...');
@@ -881,10 +1066,11 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
       setDetections([]);
       dosageHistoryRef.current = [];
       setSeverity(calculateFrameSeverity([]));
+      setQuality({ status: 'no-leaf', vegetationRatio: 0, brightness: 0 });
       setMetrics({ fps: 0, inferenceTime: 0 });
       setDebugInfo('Detection stopped.');
     }
-  }, [model, isProcessing, lastInferenceTime, lastNoLeafReport]);
+  }, [model, isProcessing, lastInferenceTime, lastNoLeafReport, analysisRegion]);
 
   return {
     isReady: tensorflow.state === 'loaded',
@@ -892,6 +1078,7 @@ export const useTFLiteDetector = (cropId: CropId = 'tomato') => {
     detections,
     severity,
     metrics,
+    quality,
     frameOutput,
     setDetecting,
     debugInfo,

@@ -7,9 +7,10 @@ interface StatusCardProps {
   cameraReady: boolean;
   modelReady: boolean;
   isDetecting: boolean;
+  fps?: number;
 }
 
-export const StatusCard: React.FC<StatusCardProps> = ({ cameraReady, modelReady, isDetecting }) => {
+export const StatusCard: React.FC<StatusCardProps> = ({ cameraReady, modelReady, isDetecting, fps = 0 }) => {
   const { t } = useLanguage();
 
   return (
@@ -29,7 +30,7 @@ export const StatusCard: React.FC<StatusCardProps> = ({ cameraReady, modelReady,
       <StatusItem 
         icon="speedometer" 
         label={t('fps')}
-        value="--" 
+        value={fps > 0 ? `${fps}` : '--'}
         color="#FFF" 
       />
     </View>

@@ -64,6 +64,9 @@ const english = {
   screenshotCaptured: 'Screenshot Captured',
   screenshotSaved: 'Screenshot saved at:',
   failedScreenshot: 'Failed to capture screenshot',
+  moveCloser: 'Move closer to a leaf',
+  moreLight: 'More light is needed',
+  reduceGlare: 'Reduce glare or direct light',
 } as const;
 
 type TranslationKey = keyof typeof english;
@@ -128,10 +131,14 @@ const marathi: Record<TranslationKey, string> = {
   screenshotCaptured: 'स्क्रीनशॉट घेतला',
   screenshotSaved: 'स्क्रीनशॉट येथे जतन केला:',
   failedScreenshot: 'स्क्रीनशॉट घेता आला नाही',
+  moveCloser: 'पानाजवळ जा',
+  moreLight: 'अधिक प्रकाश आवश्यक आहे',
+  reduceGlare: 'प्रखर प्रकाश किंवा परावर्तने कमी करा',
 };
 
 const diseaseNames: Record<string, string> = {
   Healthy: 'निरोगी',
+  healthy: 'निरोगी',
   'Early Blight': 'लवकर करपा',
   'Late Blight': 'उशिरा करपा',
   'Leaf Miner': 'पान पोखरणारी कीड',
@@ -140,6 +147,9 @@ const diseaseNames: Record<string, string> = {
   Septoria: 'सेप्टोरिया',
   'Spider Mites': 'कोळी कीड',
   'Yellow Leaf Curl Virus': 'पिवळा पान गुंडाळी विषाणू',
+  cordana: 'कॉर्डाना',
+  pestalotiopsis: 'पेस्टालोटिओप्सिस',
+  sigatoka: 'सिगाटोका',
 };
 
 interface LanguageContextValue {

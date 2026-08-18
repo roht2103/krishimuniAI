@@ -88,41 +88,76 @@ export class ImageUtils {
     classNames: string[] = DISEASE_CLASSES,
     confidenceThreshold = 0.25,
     iouThreshold = 0.45,
+    outputDims?: readonly number[],
   ): Detection[] {
     const numClasses = classNames.length;
-    const numElements = numClasses + 4;
-    const numAnchors = outputData.length / numElements;
+    const minimumChannels = numClasses + 4;
+    const secondLast = outputDims != null && outputDims.length >= 3
+      ? outputDims[outputDims.length - 2]
+      : undefined;
+    const last = outputDims != null && outputDims.length >= 3
+      ? outputDims[outputDims.length - 1]
+      : undefined;
+    const channelsFirst = secondLast != null
+      && last != null
+      && secondLast >= minimumChannels
+      && secondLast <= minimumChannels + 2
+      && last > secondLast;
+    const numElements = channelsFirst
+      ? secondLast!
+      : last != null && last >= minimumChannels && last <= minimumChannels + 2
+        ? last
+        : minimumChannels;
+    const numAnchors = channelsFirst
+      ? last!
+      : secondLast ?? outputData.length / numElements;
 
-    let boxes: Detection[] = [];
+    if (!Number.isInteger(numAnchors) || numAnchors <= 0) {
+      console.error(`[ONNX] Unexpected output shape: ${outputData.length} values`);
+      return [];
+    }
 
-    // YOLOv8 output is usually transposed [1, 4 + classes, 8400]
-    // So outputData[anchor_index * numElements + class_offset] if NWC
-    // Wait, usually ONNX output is flat. Let's assume shape [1, numElements, 8400]
-    // i.e., elements are grouped by feature (x, y, w, h, c1, c2...), then anchor.
-    // Let's extract them correctly.
+    const readOutput = (channel: number, anchor: number) => channelsFirst
+      ? outputData[channel * numAnchors + anchor]
+      : outputData[anchor * numElements + channel];
+    const toProbability = (value: number) => (
+      value >= 0 && value <= 1 ? value : 1 / (1 + Math.exp(-value))
+    );
+    const classStart = numElements - numClasses;
+    const hasObjectness = classStart === 5;
+    const boxes: Detection[] = [];
+
     for (let anchor = 0; anchor < numAnchors; anchor++) {
       let maxClassConf = 0;
       let classId = -1;
 
       // Find the class with highest probability for this anchor
       for (let c = 0; c < numClasses; c++) {
-        const conf = outputData[(4 + c) * numAnchors + anchor];
+        const conf = toProbability(readOutput(classStart + c, anchor));
         if (conf > maxClassConf) {
           maxClassConf = conf;
           classId = c;
         }
       }
 
-      if (maxClassConf >= confidenceThreshold) {
-        const xCenter = outputData[0 * numAnchors + anchor];
-        const yCenter = outputData[1 * numAnchors + anchor];
-        const width = outputData[2 * numAnchors + anchor];
-        const height = outputData[3 * numAnchors + anchor];
+      const objectness = hasObjectness ? toProbability(readOutput(4, anchor)) : 1;
+      const confidence = maxClassConf * objectness;
+      if (confidence >= confidenceThreshold) {
+        const rawX = readOutput(0, anchor);
+        const rawY = readOutput(1, anchor);
+        const rawWidth = Math.abs(readOutput(2, anchor));
+        const rawHeight = Math.abs(readOutput(3, anchor));
+        const coordinatesAreNormalized = Math.max(rawWidth, rawHeight, Math.abs(rawX), Math.abs(rawY)) <= 1.5;
+        const xCenter = rawX * (coordinatesAreNormalized ? 640 : 1);
+        const yCenter = rawY * (coordinatesAreNormalized ? 640 : 1);
+        const width = rawWidth * (coordinatesAreNormalized ? 640 : 1);
+        const height = rawHeight * (coordinatesAreNormalized ? 640 : 1);
+        if (!Number.isFinite(xCenter) || !Number.isFinite(yCenter) || width < 2 || height < 2) continue;
 
         boxes.push({
           classId,
           className: classNames[classId] || 'Unknown',
-          confidence: maxClassConf,
+          confidence,
           x: xCenter - width / 2, // Convert center to top-left x
           y: yCenter - height / 2, // Convert center to top-left y
           width,
@@ -146,12 +181,11 @@ export class ImageUtils {
     for (const box of boxes) {
       let shouldSelect = true;
       for (const selectedBox of selected) {
-        if (box.classId === selectedBox.classId) {
-          const iou = this.calculateIOU(box, selectedBox);
-          if (iou > iouThreshold) {
-            shouldSelect = false;
-            break;
-          }
+        const iou = this.calculateIOU(box, selectedBox);
+        const overlapThreshold = box.classId === selectedBox.classId ? iouThreshold : 0.75;
+        if (iou > overlapThreshold) {
+          shouldSelect = false;
+          break;
         }
       }
       if (shouldSelect) {

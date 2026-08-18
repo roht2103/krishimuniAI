@@ -82,7 +82,16 @@ export class OnnxInferenceService {
       const inferenceTime = Date.now() - start;
 
       const outputTensor = outputData[session.outputNames[0]];
-      const detections = ImageUtils.processOutput(outputTensor.data as Float32Array, crop.classNames);
+      const detections = ImageUtils.processOutput(
+        outputTensor.data as Float32Array,
+        crop.classNames,
+        0.25,
+        0.45,
+        outputTensor.dims,
+      )
+        .filter(detection => detection.confidence >= (
+          crop.classConfidenceThresholds?.[detection.className] ?? crop.confidenceThreshold
+        ));
       const detectionsWithSeverity = detections.map(detection => ({
         ...detection,
         infectionRatio: calculateInfectionRatio(

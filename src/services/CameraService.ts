@@ -1,5 +1,4 @@
 import { VisionCamera, PermissionStatus } from 'react-native-vision-camera';
-import { PermissionsAndroid, Platform } from 'react-native';
 import RNFS from 'react-native-fs';
 
 export class CameraService {

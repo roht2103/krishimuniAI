@@ -216,6 +216,7 @@ export const calculateInfectionRatio = (
   const isLeafMiner = diseaseKey.includes('leaf_miner');
   const isMosaic = diseaseKey.includes('mosaic');
   const isSpotDisease = diseaseKey.includes('early_blight') || diseaseKey.includes('late_blight');
+  const isLateBlight = diseaseKey.includes('late_blight');
   const isSpiderMite = diseaseKey.includes('spider_mites');
   const isLeafMold = diseaseKey.includes('leaf_mold');
   const isBrightDisease = diseaseKey.includes('yellow_leaf_curl')
@@ -266,6 +267,9 @@ export const calculateInfectionRatio = (
         && localContrast > 0.025);
       const neutralBlightSpot = isSpotDisease
         && (baseLeaf !== 0 || hasGreenNeighbour)
+        // Keep neutral/gray lesion support, but reject near-gray shadows and
+        // soil. Late blight lesions still have a visible brown chroma.
+        && hsv.saturation >= (isLateBlight ? 25 : 0)
         && hsv.saturation <= 130
         && hsv.value >= 35
         && hsv.value <= 230
@@ -286,7 +290,10 @@ export const calculateInfectionRatio = (
     }
   }
 
-  const cleanedDiseaseMask = openAndClose(diseaseMask, width, height);
+  // Small brown lesions are clinically important. Opening/closing can erase
+  // them completely at the mobile sampling resolution, so preserve the raw
+  // mask for spot diseases and keep morphology for noisy texture diseases.
+  const cleanedDiseaseMask = isSpotDisease ? diseaseMask : openAndClose(diseaseMask, width, height);
   let diseasePixels = 0;
   let leafPixels = 0;
   for (let index = 0; index < size; index += 1) {
