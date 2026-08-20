@@ -16,9 +16,11 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { CropId } from '../constants/crops';
 import { calculateFrameSeverity } from '../utils/severityEstimation';
 import { BluetoothStatusButton } from '../components/BluetoothStatusButton';
+import { useBluetooth } from '../bluetooth/BluetoothContext';
 
 export const LiveDetectionScreen = ({ route }: any) => {
   const { t, diseaseName } = useLanguage();
+  const { status: bluetoothStatus, sendSeverity } = useBluetooth();
   const cropId: CropId = route?.params?.crop ?? 'tomato';
   const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
@@ -47,6 +49,18 @@ export const LiveDetectionScreen = ({ route }: any) => {
   const rightDetection = rightDetections[0];
   const leftHealthyLeaves = leftDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
   const rightHealthyLeaves = rightDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
+
+  // Send the dosage percentages (0..100) for each camera half. A stopped
+  // detector, an empty half, or a no-leaf frame sends zero for that side so
+  // the future sprayer controller can fail safe. BluetoothManager coalesces
+  // rapid inference updates before writing them to the BLE characteristic.
+  const leftBleDosage = isDetecting && leftDetections.length > 0 ? leftSeverity.dosagePct : 0;
+  const rightBleDosage = isDetecting && rightDetections.length > 0 ? rightSeverity.dosagePct : 0;
+
+  useEffect(() => {
+    if (bluetoothStatus !== 'CONNECTED') return;
+    sendSeverity(leftBleDosage, rightBleDosage).catch(() => undefined);
+  }, [bluetoothStatus, isDetecting, leftDetections.length, rightDetections.length, leftBleDosage, rightBleDosage, sendSeverity]);
 
   useEffect(() => {
     checkPermission();

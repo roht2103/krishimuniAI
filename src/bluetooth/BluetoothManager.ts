@@ -7,6 +7,8 @@ import {
   BLE_RECONNECT_ATTEMPTS,
   BLE_RECONNECT_DELAY_MS,
   BLE_SCAN_DURATION_MS,
+  BLE_SEVERITY_UPDATE_INTERVAL_MS,
+  E_BULL_DOSAGE_CHARACTERISTIC_UUID,
   E_BULL_HEARTBEAT_CHARACTERISTIC_UUID,
   E_BULL_NAME_PREFIX,
   E_BULL_SERVICE_UUID,
@@ -33,6 +35,15 @@ const friendlyDeviceName = (device: Device) => (
   device.name?.trim() || device.localName?.trim() || 'E-Bull'
 );
 
+const normalizeDosage = (value: number) => {
+  const numericValue = Number.isFinite(value) ? value : 0;
+  return Math.round(Math.max(0, Math.min(100, numericValue)));
+};
+
+interface PendingSeverityPayload {
+  payload: string;
+}
+
 const isAndroidPermissionGranted = async (permission: string) => (
   await PermissionsAndroid.check(permission as never)
 );
@@ -54,12 +65,19 @@ export class BluetoothManager {
   private snapshot: BluetoothSnapshot = { ...initialSnapshot };
   private disposed = false;
   private readonly rememberedDeviceLoaded: Promise<void>;
+  private pendingSeverity: PendingSeverityPayload | null = null;
+  private severityWriteTimer: ReturnType<typeof setTimeout> | null = null;
+  private severityWriteInFlight = false;
+  private lastSeverityPayload: string | null = null;
+  private lastSeveritySentAt = 0;
+  private severityConfigurationWarningShown = false;
 
   constructor() {
     this.stateSubscription = this.bleManager.onStateChange(state => {
       this.update({ bluetoothState: state });
       if (state === State.PoweredOff) {
         this.currentDevice = null;
+        this.clearSeverityQueue();
         this.disconnectSubscription?.remove();
         this.disconnectSubscription = null;
         this.update({
@@ -243,6 +261,7 @@ export class BluetoothManager {
     this.disconnectSubscription = this.bleManager.onDeviceDisconnected(device.id, () => {
       if (this.currentDevice?.id !== device.id || this.snapshot.status === 'DISCONNECTED') return;
       this.currentDevice = null;
+      this.clearSeverityQueue();
       this.disconnectSubscription?.remove();
       this.disconnectSubscription = null;
       this.update({
@@ -296,6 +315,8 @@ export class BluetoothManager {
       }
       this.currentDevice = discoveredDevice;
       this.reconnectAttempt = 0;
+      this.lastSeverityPayload = null;
+      this.lastSeveritySentAt = 0;
       this.attachDisconnectListener(discoveredDevice);
       await this.rememberDevice(discoveredDevice);
       this.update({
@@ -306,6 +327,7 @@ export class BluetoothManager {
         errorMessage: null,
         connectionMessage: isReconnect ? 'E-Bull reconnected' : 'E-Bull connected successfully',
       });
+      console.log(`[KrishimuniAI] Connected to E-Bull: ${friendlyDeviceName(discoveredDevice)}`);
       return true;
     } catch {
       this.currentDevice = null;
@@ -340,6 +362,87 @@ export class BluetoothManager {
     }, BLE_RECONNECT_DELAY_MS);
   }
 
+  private clearSeverityQueue() {
+    if (this.severityWriteTimer != null) {
+      clearTimeout(this.severityWriteTimer);
+      this.severityWriteTimer = null;
+    }
+    this.pendingSeverity = null;
+    this.lastSeverityPayload = null;
+    this.lastSeveritySentAt = 0;
+  }
+
+  private scheduleSeverityFlush() {
+    if (this.severityWriteInFlight || this.severityWriteTimer != null || this.pendingSeverity == null || this.disposed) return;
+    const elapsed = Date.now() - this.lastSeveritySentAt;
+    const delay = Math.max(0, BLE_SEVERITY_UPDATE_INTERVAL_MS - elapsed);
+    if (delay === 0) {
+      this.flushSeverity().catch(() => undefined);
+      return;
+    }
+    this.severityWriteTimer = setTimeout(() => {
+      this.severityWriteTimer = null;
+      this.flushSeverity().catch(() => undefined);
+    }, delay);
+  }
+
+  private hasPendingDifferentSeverity() {
+    return this.pendingSeverity != null && this.pendingSeverity.payload !== this.lastSeverityPayload;
+  }
+
+  private async flushSeverity() {
+    if (this.severityWriteInFlight || this.pendingSeverity == null || this.disposed) return;
+    const pending = this.pendingSeverity;
+    this.pendingSeverity = null;
+    const device = this.currentDevice;
+    if (device == null || this.snapshot.status !== 'CONNECTED') return;
+
+    this.severityWriteInFlight = true;
+    try {
+      await device.writeCharacteristicWithResponseForService(
+        E_BULL_SERVICE_UUID,
+        E_BULL_DOSAGE_CHARACTERISTIC_UUID,
+        Buffer.from(pending.payload, 'utf8').toString('base64'),
+      );
+      this.lastSeverityPayload = pending.payload;
+      this.lastSeveritySentAt = Date.now();
+      console.log(`[KrishimuniAI] Severity sent to E-Bull: ${pending.payload}`);
+    } catch (error) {
+      console.warn('[KrishimuniAI] Could not send severity to E-Bull.', error);
+    } finally {
+      this.severityWriteInFlight = false;
+      if (this.hasPendingDifferentSeverity()) {
+        this.scheduleSeverityFlush();
+      }
+    }
+  }
+
+  /**
+   * Queue the latest left/right dosage percentages for the E-Bull. Writes are
+   * throttled and coalesced so camera inference cannot overwhelm the BLE link.
+   * The returned promise resolves when the payload has been queued, not when
+   * the throttled BLE write has completed.
+   */
+  async sendSeverity(left: number, right: number) {
+    if (this.disposed || this.currentDevice == null || this.snapshot.status !== 'CONNECTED') return false;
+    if (!E_BULL_SERVICE_UUID || !E_BULL_DOSAGE_CHARACTERISTIC_UUID) {
+      if (!this.severityConfigurationWarningShown) {
+        console.warn('[KrishimuniAI] Severity BLE UUIDs are not configured. Set E_BULL_SERVICE_UUID and E_BULL_DOSAGE_CHARACTERISTIC_UUID in src/bluetooth/bluetoothConstants.ts.');
+        this.severityConfigurationWarningShown = true;
+      }
+      return false;
+    }
+
+    const normalizedLeft = normalizeDosage(left);
+    const normalizedRight = normalizeDosage(right);
+    const payload = JSON.stringify({ l: normalizedLeft, r: normalizedRight });
+    if (payload === this.lastSeverityPayload && this.pendingSeverity == null && !this.severityWriteInFlight) return true;
+
+    this.pendingSeverity = { payload };
+    this.scheduleSeverityFlush();
+    return true;
+  }
+
   async tryReconnect() {
     await this.rememberedDeviceLoaded;
     if (this.rememberedDeviceId == null || this.snapshot.status === 'CONNECTED' || !(await this.hasPermissions())) return false;
@@ -356,6 +459,7 @@ export class BluetoothManager {
     this.disconnectSubscription?.remove();
     this.disconnectSubscription = null;
     this.currentDevice = null;
+    this.clearSeverityQueue();
     if (deviceId) await this.bleManager.cancelDeviceConnection(deviceId).catch(() => undefined);
     if (clearRemembered) await this.clearRememberedDevice();
     this.update({
@@ -390,6 +494,7 @@ export class BluetoothManager {
 
   async dispose() {
     this.disposed = true;
+    this.clearSeverityQueue();
     this.clearReconnectTimer();
     await this.stopScan();
     this.disconnectSubscription?.remove();
