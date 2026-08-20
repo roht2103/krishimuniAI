@@ -17,10 +17,11 @@ import { CropId } from '../constants/crops';
 import { calculateFrameSeverity } from '../utils/severityEstimation';
 import { BluetoothStatusButton } from '../components/BluetoothStatusButton';
 import { useBluetooth } from '../bluetooth/BluetoothContext';
+import { SPRAY_DOSAGE_BY_LEVEL, SPRAY_LEVELS, severityToSprayLevel } from '../bluetooth/bluetoothConstants';
 
 export const LiveDetectionScreen = ({ route }: any) => {
   const { t, diseaseName } = useLanguage();
-  const { status: bluetoothStatus, sendSeverity } = useBluetooth();
+  const { status: bluetoothStatus, sendSprayLevels } = useBluetooth();
   const cropId: CropId = route?.params?.crop ?? 'tomato';
   const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
@@ -43,24 +44,30 @@ export const LiveDetectionScreen = ({ route }: any) => {
   const rightSeverity = calculateFrameSeverity(rightDetections);
   const leftDisplayedSeverity = leftDetections.length > 0 ? leftSeverity.severity : t('na');
   const rightDisplayedSeverity = rightDetections.length > 0 ? rightSeverity.severity : t('na');
-  const leftDisplayedDosage = leftDetections.length > 0 ? `${leftSeverity.dosagePct}%` : t('na');
-  const rightDisplayedDosage = rightDetections.length > 0 ? `${rightSeverity.dosagePct}%` : t('na');
   const leftDetection = leftDetections[0];
   const rightDetection = rightDetections[0];
   const leftHealthyLeaves = leftDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
   const rightHealthyLeaves = rightDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
 
-  // Send the dosage percentages (0..100) for each camera half. A stopped
-  // detector, an empty half, or a no-leaf frame sends zero for that side so
-  // the future sprayer controller can fail safe. BluetoothManager coalesces
-  // rapid inference updates before writing them to the BLE characteristic.
-  const leftBleDosage = isDetecting && leftDetections.length > 0 ? leftSeverity.dosagePct : 0;
-  const rightBleDosage = isDetecting && rightDetections.length > 0 ? rightSeverity.dosagePct : 0;
+  // Convert the existing severity result to one of the five discrete spray
+  // levels. A stopped detector or empty half sends level 0 for safe shutdown.
+  const leftBleLevel = isDetecting && leftDetections.length > 0
+    ? severityToSprayLevel(leftSeverity.severity, true)
+    : SPRAY_LEVELS.NONE;
+  const rightBleLevel = isDetecting && rightDetections.length > 0
+    ? severityToSprayLevel(rightSeverity.severity, true)
+    : SPRAY_LEVELS.NONE;
+  const leftDisplayedDosage = isDetecting
+    ? `${SPRAY_DOSAGE_BY_LEVEL[leftBleLevel]}%`
+    : t('na');
+  const rightDisplayedDosage = isDetecting
+    ? `${SPRAY_DOSAGE_BY_LEVEL[rightBleLevel]}%`
+    : t('na');
 
   useEffect(() => {
     if (bluetoothStatus !== 'CONNECTED') return;
-    sendSeverity(leftBleDosage, rightBleDosage).catch(() => undefined);
-  }, [bluetoothStatus, isDetecting, leftDetections.length, rightDetections.length, leftBleDosage, rightBleDosage, sendSeverity]);
+    sendSprayLevels(leftBleLevel, rightBleLevel).catch(() => undefined);
+  }, [bluetoothStatus, isDetecting, leftDetections.length, rightDetections.length, leftBleLevel, rightBleLevel, sendSprayLevels]);
 
   useEffect(() => {
     checkPermission();
