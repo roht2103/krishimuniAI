@@ -16,6 +16,9 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { CropId } from '../constants/crops';
 import { calculateFrameSeverity } from '../utils/severityEstimation';
 import { severityDosagePercent } from '../utils/severityDosage';
+import { EBullConnectionCard } from '../components/EBullConnectionCard';
+import { useSeverityTransfer } from '../hooks/useSeverityTransfer';
+import { severityPercentToLevel } from '../config/nodeMcuConfig';
 
 export const LiveDetectionScreen = ({ route }: any) => {
   const { t, diseaseName } = useLanguage();
@@ -46,12 +49,21 @@ export const LiveDetectionScreen = ({ route }: any) => {
   const leftHealthyLeaves = leftDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
   const rightHealthyLeaves = rightDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
 
-  const leftDisplayedDosage = isDetecting
-    ? `${severityDosagePercent(leftSeverity.severity, leftDetections.length > 0)}%`
-    : t('na');
-  const rightDisplayedDosage = isDetecting
-    ? `${severityDosagePercent(rightSeverity.severity, rightDetections.length > 0)}%`
-    : t('na');
+  // Use one dosage source for both the operator display and the E-Bull
+  // protocol. For example, displayed 100% always produces Level 4.
+  const leftDosagePct = severityDosagePercent(leftSeverity.severity, leftDetections.length > 0);
+  const rightDosagePct = severityDosagePercent(rightSeverity.severity, rightDetections.length > 0);
+  const leftDisplayedDosage = isDetecting ? `${leftDosagePct}%` : t('na');
+  const rightDisplayedDosage = isDetecting ? `${rightDosagePct}%` : t('na');
+  const ebullSeverity = {
+    left: severityPercentToLevel(leftDosagePct),
+    right: severityPercentToLevel(rightDosagePct),
+  };
+  const {
+    state: ebullConnection,
+    connect: connectToEbull,
+    disconnect: disconnectFromEbull,
+  } = useSeverityTransfer(ebullSeverity);
 
   useEffect(() => {
     checkPermission();
@@ -171,6 +183,13 @@ export const LiveDetectionScreen = ({ route }: any) => {
           dosage={rightDisplayedDosage}
           healthyLeaves={rightHealthyLeaves}
           infectedLeaves={rightDetections.length - rightHealthyLeaves}
+        />
+
+        <EBullConnectionCard
+          severity={ebullSeverity}
+          state={ebullConnection}
+          onConnect={connectToEbull}
+          onDisconnect={disconnectFromEbull}
         />
 
         <ControlBar
