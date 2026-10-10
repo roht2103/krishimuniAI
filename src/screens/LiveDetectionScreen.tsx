@@ -15,13 +15,10 @@ import { useTFLiteDetector } from '../hooks/useTFLiteDetector';
 import { useLanguage } from '../i18n/LanguageContext';
 import { CropId } from '../constants/crops';
 import { calculateFrameSeverity } from '../utils/severityEstimation';
-import { BluetoothStatusButton } from '../components/BluetoothStatusButton';
-import { useBluetooth } from '../bluetooth/BluetoothContext';
-import { SPRAY_DOSAGE_BY_LEVEL, SPRAY_LEVELS, severityToSprayLevel } from '../bluetooth/bluetoothConstants';
+import { severityDosagePercent } from '../utils/severityDosage';
 
 export const LiveDetectionScreen = ({ route }: any) => {
   const { t, diseaseName } = useLanguage();
-  const { status: bluetoothStatus, sendSprayLevels } = useBluetooth();
   const cropId: CropId = route?.params?.crop ?? 'tomato';
   const navigation = useNavigation();
   const [hasPermission, setHasPermission] = useState<boolean>(false);
@@ -49,25 +46,12 @@ export const LiveDetectionScreen = ({ route }: any) => {
   const leftHealthyLeaves = leftDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
   const rightHealthyLeaves = rightDetections.filter(detection => detection.className.toLowerCase() === 'healthy').length;
 
-  // Convert the existing severity result to one of the five discrete spray
-  // levels. A stopped detector or empty half sends level 0 for safe shutdown.
-  const leftBleLevel = isDetecting && leftDetections.length > 0
-    ? severityToSprayLevel(leftSeverity.severity, true)
-    : SPRAY_LEVELS.NONE;
-  const rightBleLevel = isDetecting && rightDetections.length > 0
-    ? severityToSprayLevel(rightSeverity.severity, true)
-    : SPRAY_LEVELS.NONE;
   const leftDisplayedDosage = isDetecting
-    ? `${SPRAY_DOSAGE_BY_LEVEL[leftBleLevel]}%`
+    ? `${severityDosagePercent(leftSeverity.severity, leftDetections.length > 0)}%`
     : t('na');
   const rightDisplayedDosage = isDetecting
-    ? `${SPRAY_DOSAGE_BY_LEVEL[rightBleLevel]}%`
+    ? `${severityDosagePercent(rightSeverity.severity, rightDetections.length > 0)}%`
     : t('na');
-
-  useEffect(() => {
-    if (bluetoothStatus !== 'CONNECTED') return;
-    sendSprayLevels(leftBleLevel, rightBleLevel).catch(() => undefined);
-  }, [bluetoothStatus, isDetecting, leftDetections.length, rightDetections.length, leftBleLevel, rightBleLevel, sendSprayLevels]);
 
   useEffect(() => {
     checkPermission();
@@ -138,7 +122,6 @@ export const LiveDetectionScreen = ({ route }: any) => {
         </TouchableOpacity>
 
         <View style={styles.topRightControls} pointerEvents="box-none">
-          <BluetoothStatusButton onPress={() => navigation.navigate('EbullConnection' as never)} />
           <LanguageToggle />
         </View>
 

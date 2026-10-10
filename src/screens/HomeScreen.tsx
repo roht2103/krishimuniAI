@@ -7,7 +7,6 @@ import { colors } from '../theme/colors';
 import { useLanguage } from '../i18n/LanguageContext';
 import { CropId } from '../constants/crops';
 import { preloadTfliteModel } from '../hooks/useTFLiteDetector';
-import { BluetoothStatusButton } from '../components/BluetoothStatusButton';
 
 export const HomeScreen = ({ navigation }: any) => {
   const { t } = useLanguage();
@@ -38,7 +37,6 @@ export const HomeScreen = ({ navigation }: any) => {
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.languageRow}>
-          <BluetoothStatusButton onPress={() => navigation.navigate('EbullConnection')} />
           <LanguageToggle />
         </View>
         {/* Header Section */}

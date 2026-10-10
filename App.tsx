@@ -4,7 +4,6 @@ import { Provider as PaperProvider } from 'react-native-paper';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { preloadTfliteModel } from './src/hooks/useTFLiteDetector';
 import { LanguageProvider } from './src/i18n/LanguageContext';
-import { BluetoothProvider } from './src/bluetooth/BluetoothContext';
 
 function App() {
   useEffect(() => {
@@ -17,13 +16,11 @@ function App() {
 
   return (
     <LanguageProvider>
-      <BluetoothProvider>
-        <PaperProvider>
-          <NavigationContainer>
-            <AppNavigator />
-          </NavigationContainer>
-        </PaperProvider>
-      </BluetoothProvider>
+      <PaperProvider>
+        <NavigationContainer>
+          <AppNavigator />
+        </NavigationContainer>
+      </PaperProvider>
     </LanguageProvider>
   );
 }

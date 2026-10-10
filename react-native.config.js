@@ -7,12 +7,5 @@ module.exports = {
         },
       },
     },
-    'react-native-ble-plx': {
-      platforms: {
-        android: {
-          sourceDir: '../node_modules/react-native-ble-plx/android',
-        },
-      },
-    },
   },
 };
