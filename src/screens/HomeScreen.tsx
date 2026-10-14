@@ -13,12 +13,6 @@ export const HomeScreen = ({ navigation }: any) => {
 
   const selectCropAndNavigate = (screenName: string) => {
     const navigateWithCrop = (crop: CropId) => {
-      // Begin loading as soon as the farmer picks a crop. The live screen
-      // shares this promise, so navigation and model loading happen in
-      // parallel instead of making the farmer wait after the camera opens.
-      if (screenName === 'LiveDetection') {
-        preloadTfliteModel(crop).catch(() => undefined);
-      }
       navigation.navigate(screenName, { crop });
     };
 
@@ -31,6 +25,12 @@ export const HomeScreen = ({ navigation }: any) => {
         { text: t('cancel'), style: 'cancel' },
       ],
     );
+  };
+
+  const openTomatoLiveDetection = () => {
+    const crop: CropId = 'tomato';
+    preloadTfliteModel(crop).catch(() => undefined);
+    navigation.navigate('LiveDetection', { crop });
   };
 
   return (
@@ -62,7 +62,15 @@ export const HomeScreen = ({ navigation }: any) => {
           description={t('liveDescription')}
           iconName="tractor"
           buttonText={t('startLiveDetection')}
-          onPress={() => selectCropAndNavigate('LiveDetection')}
+          onPress={openTomatoLiveDetection}
+        />
+
+        <FeatureCard
+          title={t('manualPumpControl')}
+          description={t('manualPumpControlDescription')}
+          iconName="pump"
+          buttonText={t('openManualControl')}
+          onPress={() => navigation.navigate('ManualPumpControl')}
         />
 
         {/* Footer Section */}

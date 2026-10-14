@@ -1,5 +1,5 @@
-import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import {
+  buildModeUrl,
   buildSeverityUrl,
   isValidSeverityPair,
   NODE_MCU_CONFIG,
@@ -7,24 +7,14 @@ import {
   severityPairKey,
 } from '../config/nodeMcuConfig';
 import {
-  createNodeMcuWifiBridge,
-  NativeHotspotEvent,
-  NativeSeverityResponse,
-  NodeMcuWifiBridge,
-} from './NodeMcuWifiBridge';
+  EBullConnectionPhase,
+  EBullConnectionService,
+  EBullConnectionState,
+  getEBullConnectionService,
+} from './EBullConnectionService';
+import { NativeSeverityResponse, NodeMcuWifiBridge } from './NodeMcuWifiBridge';
 
-export type EBullConnectionPhase =
-  | 'disconnected'
-  | 'wifiDisabled'
-  | 'permissionDenied'
-  | 'manualConnection'
-  | 'waitingForConfirmation'
-  | 'verifying'
-  | 'connected'
-  | 'serverUnreachable'
-  | 'connectionLost'
-  | 'reconnecting'
-  | 'failed';
+export type { EBullConnectionPhase } from './EBullConnectionService';
 
 export interface SeverityTransferState {
   phase: EBullConnectionPhase;
@@ -39,29 +29,7 @@ type OpenWifiSettings = () => Promise<void>;
 
 const initialState: SeverityTransferState = { phase: 'disconnected' };
 
-const requestNearbyWifiPermission: PermissionRequester = async () => {
-  if (Platform.OS !== 'android') return false;
-
-  const apiLevel = Number(Platform.Version);
-  const permission = apiLevel >= 33
-    ? PermissionsAndroid.PERMISSIONS.NEARBY_WIFI_DEVICES
-    : PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
-
-  const result = await PermissionsAndroid.request(permission, {
-    title: 'Allow E-Bull Wi-Fi connection',
-    message: 'E-Bull needs permission to connect to the machine Wi-Fi network.',
-    buttonPositive: 'Allow',
-    buttonNegative: 'Not now',
-  });
-  return result === PermissionsAndroid.RESULTS.GRANTED;
-};
-
-const openWifiSettings: OpenWifiSettings = async () => {
-  if (Platform.OS === 'android') {
-    await Linking.sendIntent('android.settings.WIFI_SETTINGS');
-  }
-};
-
+/** A successful HTTP response must also not contain a negative acknowledgement. */
 export const isAcknowledgedResponse = ({ statusCode, body }: NativeSeverityResponse): boolean => {
   if (statusCode < 200 || statusCode >= 300) return false;
 
@@ -71,42 +39,48 @@ export const isAcknowledgedResponse = ({ statusCode, body }: NativeSeverityRespo
   try {
     const parsed = JSON.parse(content) as { success?: unknown; ok?: unknown; status?: unknown };
     if (parsed.success === false || parsed.ok === false) return false;
-    if (typeof parsed.status === 'string' && /fail|error/i.test(parsed.status)) return false;
+    if (typeof parsed.status === 'string' && /fail|error|invalid/i.test(parsed.status)) return false;
     return true;
   } catch {
     return !/\b(fail(?:ed)?|error|invalid)\b/i.test(content);
   }
 };
 
-const errorCode = (error: unknown): string | undefined =>
-  typeof error === 'object' && error != null && 'code' in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
+const responseSetsAutomaticMode = (body: string): boolean => {
+  try {
+    const parsed = JSON.parse(body) as { ok?: unknown; success?: unknown; mode?: unknown };
+    return (parsed.ok === true || parsed.success === true) && parsed.mode === 'automatic';
+  } catch {
+    return false;
+  }
+};
 
 /**
- * Serializes requests, debounces changing detector values, and only considers
- * E-Bull connected after its HTTP server accepts a severity pair.
+ * Sends automatic severity only after the shared connection service verifies
+ * E-Bull and the firmware acknowledges automatic mode.
  */
 export class SeverityTransferService {
   private readonly listeners = new Set<StateListener>();
-  private readonly removeNativeListener: () => void;
+  private readonly removeConnectionListener: () => void;
+  private readonly connection: EBullConnectionService;
   private state: SeverityTransferState = initialState;
   private latestSeverity: SeverityPair = { left: 0, right: 0 };
   private lastSentKey?: string;
   private active = false;
   private sending = false;
-  /** Invalidates an HTTP result after a disconnect or network replacement. */
-  private connectionVersion = 0;
-  private retryAttempts = 0;
+  private automaticModeReady = false;
+  private modeRequestPending = false;
   private updateTimer?: ReturnType<typeof setTimeout>;
-  private retryTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
-    private readonly wifiBridge: NodeMcuWifiBridge = createNodeMcuWifiBridge(),
-    private readonly permissionRequester: PermissionRequester = requestNearbyWifiPermission,
-    private readonly wifiSettingsOpener: OpenWifiSettings = openWifiSettings,
+    wifiBridge?: NodeMcuWifiBridge,
+    permissionRequester?: PermissionRequester,
+    wifiSettingsOpener?: OpenWifiSettings,
   ) {
-    this.removeNativeListener = wifiBridge.addStateListener(this.onNativeState);
+    this.connection = wifiBridge == null
+      ? getEBullConnectionService()
+      : new EBullConnectionService(wifiBridge, permissionRequester, wifiSettingsOpener);
+    this.removeConnectionListener = this.connection.subscribe(this.onConnectionState);
   }
 
   getState = (): SeverityTransferState => this.state;
@@ -124,106 +98,104 @@ export class SeverityTransferService {
     }
 
     this.latestSeverity = { ...pair };
-    if (this.active && this.state.phase === 'connected' && severityPairKey(pair) !== this.lastSentKey) {
+    if (this.active && this.automaticModeReady && this.state.phase === 'connected'
+      && severityPairKey(pair) !== this.lastSentKey) {
       this.setState({ ...this.state, updatePending: true });
       this.scheduleUpdate(NODE_MCU_CONFIG.updateDebounceMs);
     }
   };
 
   connect = async (): Promise<void> => {
+    this.active = true;
+    this.automaticModeReady = false;
+    this.modeRequestPending = false;
     this.clearScheduledWork();
-    this.retryAttempts = 0;
-    this.connectionVersion += 1;
+    await this.connection.connect();
+    if (this.connection.getState().phase === 'connected') this.activateAutomaticMode();
+  };
 
-    let wifiEnabled: boolean;
-    try {
-      wifiEnabled = await this.wifiBridge.isWifiEnabled();
-    } catch (error) {
-      console.warn('Could not check whether Wi-Fi is enabled.', error);
-      this.setState({ phase: 'failed' });
-      return;
-    }
+  resume = (): void => {
+    this.active = true;
+    this.automaticModeReady = false;
+    this.modeRequestPending = false;
+    if (this.connection.getState().phase === 'connected') this.activateAutomaticMode();
+  };
 
-    if (!wifiEnabled) {
-      this.setState({ phase: 'wifiDisabled' });
-      await this.wifiSettingsOpener().catch(error =>
-        console.warn('Could not open Wi-Fi settings.', error),
-      );
-      return;
-    }
-
-    try {
-      const granted = await this.permissionRequester();
-      if (!granted) {
-        this.setState({ phase: 'permissionDenied' });
-        return;
-      }
-
-      this.active = true;
-      this.setState({ phase: 'waitingForConfirmation' });
-      await this.wifiBridge.connect(NODE_MCU_CONFIG.ssid, NODE_MCU_CONFIG.password);
-    } catch (error) {
-      this.active = false;
-      const code = errorCode(error);
-      console.warn('Could not start E-Bull hotspot connection.', error);
-      if (code === 'MANUAL_CONNECTION_REQUIRED') {
-        this.setState({ phase: 'manualConnection' });
-        await this.wifiSettingsOpener().catch(settingsError =>
-          console.warn('Could not open Wi-Fi settings.', settingsError),
-        );
-      } else {
-        this.setState({ phase: 'failed' });
-      }
-    }
+  pause = (): void => {
+    this.active = false;
+    this.sending = false;
+    this.automaticModeReady = false;
+    this.modeRequestPending = false;
+    this.clearScheduledWork();
+    this.setState({
+      phase: this.connection.getState().phase,
+      updatePending: false,
+    });
   };
 
   disconnect = async (): Promise<void> => {
     this.active = false;
     this.sending = false;
-    this.connectionVersion += 1;
-    this.retryAttempts = 0;
+    this.automaticModeReady = false;
+    this.modeRequestPending = false;
     this.clearScheduledWork();
     this.lastSentKey = undefined;
-
-    try {
-      await this.wifiBridge.disconnect();
-    } catch (error) {
-      console.warn('Could not release E-Bull Wi-Fi connection.', error);
-    }
+    await this.connection.disconnect();
     this.setState({ phase: 'disconnected' });
   };
 
   dispose = (): void => {
-    this.removeNativeListener();
+    this.removeConnectionListener();
     this.disconnect();
   };
 
-  private onNativeState = (event: NativeHotspotEvent): void => {
-    if (!this.active) return;
+  private onConnectionState = (connectionState: EBullConnectionState): void => {
+    if (!this.active) {
+      this.setState({
+        phase: connectionState.phase,
+        updatePending: connectionState.phase === 'reconnecting',
+      });
+      return;
+    }
 
-    switch (event.state) {
-      case 'hotspotAvailable':
-        this.connectionVersion += 1;
-        this.retryAttempts = 0;
-        this.setState({ phase: 'verifying' });
-        this.scheduleUpdate(0, true);
-        break;
-      case 'connectionLost':
-        this.connectionVersion += 1;
-        this.sending = false;
-        this.scheduleReconnect();
-        break;
-      case 'connectionFailed':
-        this.connectionVersion += 1;
-        this.active = false;
-        this.clearScheduledWork();
-        this.setState({ phase: 'failed' });
-        break;
+    if (connectionState.phase === 'connected') {
+      this.activateAutomaticMode();
+      return;
+    }
+
+    this.automaticModeReady = false;
+    this.sending = false;
+    this.clearScheduledWork();
+    this.setState({
+      phase: connectionState.phase,
+      updatePending: connectionState.phase === 'reconnecting',
+    });
+  };
+
+  private activateAutomaticMode = async (): Promise<void> => {
+    if (!this.active || this.automaticModeReady || this.modeRequestPending) return;
+
+    this.modeRequestPending = true;
+    this.setState({ phase: 'verifying' });
+    try {
+      const response = await this.connection.sendRequest(buildModeUrl('automatic'));
+      if (!isAcknowledgedResponse(response) || !responseSetsAutomaticMode(response.body)) {
+        throw new Error('E-Bull did not acknowledge automatic mode.');
+      }
+
+      if (!this.active || this.connection.getState().phase !== 'connected') return;
+      this.automaticModeReady = true;
+      this.scheduleUpdate(0, true);
+    } catch (error) {
+      console.warn('Could not activate E-Bull automatic mode.', error);
+      this.setState({ phase: 'serverUnreachable', updatePending: true });
+    } finally {
+      this.modeRequestPending = false;
     }
   };
 
   private scheduleUpdate(delay: number, force = false): void {
-    if (!this.active || this.sending) return;
+    if (!this.active || !this.automaticModeReady || this.sending) return;
     if (!force && severityPairKey(this.latestSeverity) === this.lastSentKey) return;
 
     if (this.updateTimer != null) clearTimeout(this.updateTimer);
@@ -234,31 +206,21 @@ export class SeverityTransferService {
   }
 
   private async sendLatest(): Promise<void> {
-    if (!this.active || this.sending) return;
+    if (!this.active || !this.automaticModeReady || this.sending) return;
 
     const pair = { ...this.latestSeverity };
     const pairKey = severityPairKey(pair);
-    const requestConnectionVersion = this.connectionVersion;
     if (pairKey === this.lastSentKey && this.state.phase === 'connected') return;
 
     this.sending = true;
     try {
-      const response = await this.wifiBridge.sendSeverity(
-        buildSeverityUrl(pair),
-        NODE_MCU_CONFIG.connectTimeoutMs,
-        NODE_MCU_CONFIG.readTimeoutMs,
-      );
-
+      const response = await this.connection.sendRequest(buildSeverityUrl(pair));
       if (!isAcknowledgedResponse(response)) {
         throw new Error('E-Bull did not acknowledge the severity update.');
       }
-
-      // A response received after the selected network changed cannot confirm
-      // the current E-Bull connection.
-      if (!this.active || requestConnectionVersion !== this.connectionVersion) return;
+      if (!this.active || !this.automaticModeReady) return;
 
       this.lastSentKey = pairKey;
-      this.retryAttempts = 0;
       this.setState({
         phase: 'connected',
         lastUpdatedAt: Date.now(),
@@ -266,63 +228,20 @@ export class SeverityTransferService {
         updatePending: false,
       });
     } catch (error) {
-      if (!this.active || requestConnectionVersion !== this.connectionVersion) return;
+      if (!this.active) return;
       console.warn('E-Bull severity update failed.', error);
-      this.handleSendFailure();
+      this.setState({ phase: 'serverUnreachable', updatePending: true });
     } finally {
       this.sending = false;
-      if (this.active && severityPairKey(this.latestSeverity) !== pairKey) {
+      if (this.active && this.automaticModeReady && severityPairKey(this.latestSeverity) !== pairKey) {
         this.scheduleUpdate(NODE_MCU_CONFIG.updateDebounceMs);
       }
     }
   }
 
-  private handleSendFailure(): void {
-    if (!this.active) return;
-
-    if (this.retryAttempts >= NODE_MCU_CONFIG.maxRetryAttempts) {
-      this.setState({ phase: 'serverUnreachable', updatePending: true });
-      return;
-    }
-
-    this.retryAttempts += 1;
-    this.setState({ phase: 'serverUnreachable', updatePending: true });
-    const delay = NODE_MCU_CONFIG.retryBaseDelayMs * 2 ** (this.retryAttempts - 1);
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      if (!this.active) return;
-      this.setState({ phase: 'reconnecting', updatePending: true });
-      this.scheduleUpdate(0, true);
-    }, delay);
-  }
-
-  private scheduleReconnect(): void {
-    if (!this.active) return;
-    if (this.retryAttempts >= NODE_MCU_CONFIG.maxRetryAttempts) {
-      this.active = false;
-      this.setState({ phase: 'connectionLost' });
-      return;
-    }
-
-    this.retryAttempts += 1;
-    this.setState({ phase: 'reconnecting' });
-    const delay = NODE_MCU_CONFIG.retryBaseDelayMs * 2 ** (this.retryAttempts - 1);
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      if (!this.active) return;
-      this.wifiBridge.connect(NODE_MCU_CONFIG.ssid, NODE_MCU_CONFIG.password)
-        .catch(error => {
-          console.warn('E-Bull reconnect request failed.', error);
-          this.scheduleReconnect();
-        });
-    }, delay);
-  }
-
   private clearScheduledWork(): void {
     if (this.updateTimer != null) clearTimeout(this.updateTimer);
-    if (this.retryTimer != null) clearTimeout(this.retryTimer);
     this.updateTimer = undefined;
-    this.retryTimer = undefined;
   }
 
   private setState(state: SeverityTransferState): void {

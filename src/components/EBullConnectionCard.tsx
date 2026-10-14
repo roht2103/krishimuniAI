@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { NODE_MCU_CONFIG, SeverityPair } from '../config/nodeMcuConfig';
+import { useLanguage, TranslationKey } from '../i18n/LanguageContext';
 import { EBullConnectionPhase, SeverityTransferState } from '../services/SeverityTransferService';
 
 interface EBullConnectionCardProps {
@@ -11,74 +12,74 @@ interface EBullConnectionCardProps {
   onDisconnect: () => void;
 }
 
-const DETAILS: Record<EBullConnectionPhase, { label: string; message: string; icon: string; color: string }> = {
+const buildDetails = (t: (key: TranslationKey) => string): Record<EBullConnectionPhase, { label: string; message: string; icon: string; color: string }> => ({
   disconnected: {
-    label: 'Not connected',
-    message: 'Connect to the E-Bull Wi-Fi network to control spraying.',
+    label: t('notConnected'),
+    message: t('connectToEbullWifi'),
     icon: 'wifi-off',
     color: '#CFD8DC',
   },
   wifiDisabled: {
-    label: 'Wi-Fi is off',
-    message: 'Turn on Wi-Fi, then connect to E-Bull.',
+    label: t('wifiIsOff'),
+    message: t('turnOnWifiThenConnect'),
     icon: 'wifi-off',
     color: '#FFCC80',
   },
   permissionDenied: {
-    label: 'Wi-Fi permission needed',
-    message: 'Allow nearby Wi-Fi access to connect to E-Bull.',
+    label: t('wifiPermissionNeeded'),
+    message: t('allowNearbyWifiAccess'),
     icon: 'wifi-alert',
     color: '#FFCC80',
   },
   manualConnection: {
-    label: 'Connect phone to E-Bull Wi-Fi',
-    message: 'Choose E-Bull-Control in Wi-Fi settings, then tap Connect to E-Bull.',
+    label: t('connectPhoneToEbullWifi'),
+    message: t('chooseEbullControlInWifi'),
     icon: 'wifi-cog',
     color: '#FFCC80',
   },
   waitingForConfirmation: {
-    label: 'Waiting for Wi-Fi confirmation',
-    message: 'This network has no internet. Choose Stay connected if your phone asks.',
+    label: t('waitingForWifiConfirmation'),
+    message: t('networkHasNoInternet'),
     icon: 'wifi-sync',
     color: '#FFEB3B',
   },
   verifying: {
-    label: 'Checking E-Bull...',
-    message: 'Connecting to the machine. Please wait.',
+    label: t('checkingEbull'),
+    message: t('connectingToMachine'),
     icon: 'wifi-sync',
     color: '#FFEB3B',
   },
   connected: {
-    label: 'Connected to E-Bull',
-    message: 'Latest left and right severity values are being sent.',
+    label: t('connectedToEbull'),
+    message: t('severityValuesBeingSent'),
     icon: 'wifi-check',
     color: '#69F0AE',
   },
   serverUnreachable: {
-    label: 'Unable to communicate with E-Bull',
-    message: 'Check that the machine is powered on and try again.',
+    label: t('unableToCommunicateWithEbull'),
+    message: t('checkMachinePoweredOn'),
     icon: 'wifi-alert',
     color: '#FF8A80',
   },
   connectionLost: {
-    label: 'Connection lost',
-    message: 'Reconnect to E-Bull before spraying.',
+    label: t('connectionLost'),
+    message: t('reconnectToEbullBeforeSpraying'),
     icon: 'wifi-off',
     color: '#FF8A80',
   },
   reconnecting: {
-    label: 'Reconnecting...',
-    message: 'Trying to reach E-Bull with the latest severity values.',
+    label: t('reconnecting'),
+    message: t('tryingToReachEbull'),
     icon: 'wifi-sync',
     color: '#FFEB3B',
   },
   failed: {
-    label: 'Not connected',
-    message: 'Check the E-Bull Wi-Fi network and try again.',
+    label: t('notConnected'),
+    message: t('connectToEbullWifi'),
     icon: 'wifi-alert',
     color: '#FF8A80',
   },
-};
+});
 
 const pendingPhases: EBullConnectionPhase[] = [
   'waitingForConfirmation',
@@ -92,12 +93,13 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
   onConnect,
   onDisconnect,
 }) => {
-  const detail = DETAILS[state.phase];
+  const { t } = useLanguage();
+  const detail = buildDetails(t)[state.phase];
   const connected = state.phase === 'connected';
   const pending = pendingPhases.includes(state.phase);
   const lastUpdate = state.updatePending || state.lastUpdatedAt == null
-    ? 'Pending'
-    : `Sent at ${new Date(state.lastUpdatedAt).toLocaleTimeString([], {
+    ? t('pending')
+    : `${t('sentAt')} ${new Date(state.lastUpdatedAt).toLocaleTimeString([], {
       hour: '2-digit', minute: '2-digit', second: '2-digit',
     })}`;
 
@@ -105,7 +107,7 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
     <View style={styles.card} accessibilityLabel={`E-Bull: ${detail.label}`}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.deviceLabel}>Device</Text>
+          <Text style={styles.deviceLabel}>{t('device')}</Text>
           <Text style={styles.deviceName}>{NODE_MCU_CONFIG.deviceName}</Text>
         </View>
         <Icon name={detail.icon} size={28} color={detail.color} />
@@ -115,19 +117,19 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
       <Text style={styles.message}>{detail.message}</Text>
 
       <View style={styles.severityRow}>
-        <SeverityValue label="Left-side severity" value={severity.left} />
-        <SeverityValue label="Right-side severity" value={severity.right} />
+        <SeverityValue label={t('leftSideSeverity')} value={severity.left} />
+        <SeverityValue label={t('rightSideSeverity')} value={severity.right} />
       </View>
-      <Text style={styles.lastUpdate}>Last update: {lastUpdate}</Text>
+      <Text style={styles.lastUpdate}>{t('lastUpdate')} {lastUpdate}</Text>
 
       {connected ? (
         <TouchableOpacity
           style={[styles.button, styles.disconnectButton]}
           onPress={onDisconnect}
           accessibilityRole="button"
-          accessibilityLabel="Disconnect from E-Bull"
+          accessibilityLabel={t('disconnect')}
         >
-          <Text style={styles.disconnectButtonText}>Disconnect</Text>
+          <Text style={styles.disconnectButtonText}>{t('disconnect')}</Text>
         </TouchableOpacity>
       ) : (
         <TouchableOpacity
@@ -135,10 +137,10 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
           disabled={pending}
           onPress={onConnect}
           accessibilityRole="button"
-          accessibilityLabel="Connect to E-Bull"
+          accessibilityLabel={t('connectToEbull')}
         >
           <Text style={styles.connectButtonText}>
-            {state.phase === 'wifiDisabled' ? 'Open Wi-Fi settings' : 'Connect to E-Bull'}
+            {state.phase === 'wifiDisabled' ? t('openWifiSettings') : t('connectToEbull')}
           </Text>
         </TouchableOpacity>
       )}
@@ -146,12 +148,16 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
   );
 };
 
-const SeverityValue = ({ label, value }: { label: string; value: number }) => (
-  <View style={styles.severityValue}>
-    <Text style={styles.severityLabel}>{label}</Text>
-    <Text style={styles.severityNumber}>Level {value}</Text>
-  </View>
-);
+const SeverityValue = ({ label, value }: { label: string; value: number }) => {
+  const { t } = useLanguage();
+
+  return (
+    <View style={styles.severityValue}>
+      <Text style={styles.severityLabel}>{label}</Text>
+      <Text style={styles.severityNumber}>{`${t('level')} ${value}`}</Text>
+    </View>
+  );
+};
 
 const styles = StyleSheet.create({
   card: {

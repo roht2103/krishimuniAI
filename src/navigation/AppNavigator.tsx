@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { HomeScreen } from '../screens/HomeScreen';
 import { ImageDetectionScreen } from '../screens/ImageDetectionScreen';
 import { LiveDetectionScreen } from '../screens/LiveDetectionScreen';
+import { ManualPumpControlScreen } from '../screens/ManualPumpControlScreen';
 import { colors } from '../theme/colors';
 import { useLanguage } from '../i18n/LanguageContext';
 import { LanguageToggle } from '../components/LanguageToggle';
@@ -40,6 +41,11 @@ export const AppNavigator = () => {
         name="LiveDetection" 
         component={LiveDetectionScreen} 
         options={{ headerShown: false, orientation: 'landscape' }} 
+      />
+      <Stack.Screen
+        name="ManualPumpControl"
+        component={ManualPumpControlScreen}
+        options={{ title: t('manualPumpControl'), headerRight: renderLanguageToggle }}
       />
     </Stack.Navigator>
   );

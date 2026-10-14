@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { SeverityPair } from '../config/nodeMcuConfig';
 import {
   SeverityTransferService,
@@ -13,7 +13,7 @@ const getTransferService = (): SeverityTransferService => {
   return transferService;
 };
 
-/** Stops the local Wi-Fi request when live detection is no longer visible. */
+/** Pauses automatic updates when hidden without releasing the E-Bull connection. */
 export const useSeverityTransfer = ({ left, right }: SeverityPair) => {
   const service = getTransferService();
   const [state, setState] = useState<SeverityTransferState>(service.getState());
@@ -24,18 +24,10 @@ export const useSeverityTransfer = ({ left, right }: SeverityPair) => {
     service.setSeverity({ left, right });
   }, [left, right, service]);
 
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', appState => {
-      if (appState !== 'active') {
-        service.disconnect();
-      }
-    });
-    return () => subscription.remove();
-  }, [service]);
-
-  useEffect(() => () => {
-    service.disconnect();
-  }, [service]);
+  useFocusEffect(useCallback(() => {
+    service.resume();
+    return () => service.pause();
+  }, [service]));
 
   return {
     state,
