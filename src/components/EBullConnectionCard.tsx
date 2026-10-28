@@ -10,6 +10,7 @@ interface EBullConnectionCardProps {
   state: SeverityTransferState;
   onConnect: () => void;
   onDisconnect: () => void;
+  onEnableAppControl: () => void;
 }
 
 const buildDetails = (t: (key: TranslationKey) => string): Record<EBullConnectionPhase, { label: string; message: string; icon: string; color: string }> => ({
@@ -92,6 +93,7 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
   state,
   onConnect,
   onDisconnect,
+  onEnableAppControl,
 }) => {
   const { t } = useLanguage();
   const detail = buildDetails(t)[state.phase];
@@ -114,7 +116,9 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
       </View>
 
       <Text style={[styles.status, { color: detail.color }]}>{detail.label}</Text>
-      <Text style={styles.message}>{detail.message}</Text>
+      <Text style={styles.message}>
+        {state.requiresAppControl ? t('appControlNotActive') : detail.message}
+      </Text>
 
       <View style={styles.severityRow}>
         <SeverityValue label={t('leftSideSeverity')} value={severity.left} />
@@ -123,6 +127,17 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
       <Text style={styles.lastUpdate}>{t('lastUpdate')} {lastUpdate}</Text>
 
       {connected ? (
+        <>
+        {state.requiresAppControl && (
+          <TouchableOpacity
+            style={styles.button}
+            onPress={onEnableAppControl}
+            accessibilityRole="button"
+            accessibilityLabel={t('switchToAppControl')}
+          >
+            <Text style={styles.connectButtonText}>{t('switchToAppControl')}</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={[styles.button, styles.disconnectButton]}
           onPress={onDisconnect}
@@ -131,6 +146,7 @@ export const EBullConnectionCard: React.FC<EBullConnectionCardProps> = ({
         >
           <Text style={styles.disconnectButtonText}>{t('disconnect')}</Text>
         </TouchableOpacity>
+        </>
       ) : (
         <TouchableOpacity
           style={[styles.button, pending && styles.disabledButton]}

@@ -10,6 +10,7 @@ import {
 import { severityDosagePercent } from '../src/utils/severityDosage';
 import { EBullConnectionService } from '../src/services/EBullConnectionService';
 import { ManualPumpService } from '../src/services/ManualPumpService';
+import { PumpControlModeService } from '../src/services/PumpControlModeService';
 import { isAcknowledgedResponse, SeverityTransferService } from '../src/services/SeverityTransferService';
 import {
   NativeHotspotEvent,
@@ -40,17 +41,27 @@ class FakeWifiBridge implements NodeMcuWifiBridge {
 const ok = (body: object): NativeSeverityResponse => ({ statusCode: 200, body: JSON.stringify(body) });
 
 const defaultResponse = (url: string): NativeSeverityResponse => {
-  if (url === buildStatusUrl()) return ok({ ok: true, device: 'E-Bull' });
-  if (url === buildModeUrl('automatic')) return ok({ ok: true, mode: 'automatic' });
+  if (url === buildStatusUrl()) return ok({ ok: true, device: 'E-Bull', controlSource: 'app' });
+  if (url === buildModeUrl('app')) {
+    return ok({ ok: true, mode: 'automatic', controlSource: 'app' });
+  }
+  if (url === buildModeUrl('potentiometer')) {
+    return ok({ ok: true, mode: 'potentiometer', controlSource: 'potentiometer' });
+  }
+  if (url === buildModeUrl('automatic')) return ok({ ok: true, mode: 'automatic', controlSource: 'app' });
   if (url === buildModeUrl('manual')) {
     return ok({
       ok: true,
       mode: 'manual',
+      controlSource: 'app',
       requestedPressure: 0,
       lastCommandId: 0,
       pumpState: 'off',
       stateKnown: true,
     });
+  }
+  if (url.includes('/severity?')) {
+    return ok({ ok: true, mode: 'automatic', controlSource: 'app' });
   }
   if (url.includes('/pump?')) {
     const parsed = new URL(url);
@@ -59,6 +70,7 @@ const defaultResponse = (url: string): NativeSeverityResponse => {
     return ok({
       ok: true,
       mode: 'manual',
+      controlSource: 'app',
       requestedPressure: pressure,
       commandId,
       stateKnown: true,
@@ -90,6 +102,7 @@ describe('shared E-Bull automatic transfer', () => {
     await flushPromises();
 
     expect(bridge.requests).toEqual([
+      buildStatusUrl(),
       buildStatusUrl(),
       buildModeUrl('automatic'),
       buildSeverityUrl({ left: 1, right: 2 }),
@@ -135,6 +148,23 @@ describe('shared E-Bull automatic transfer', () => {
     expect(service.getState()).toMatchObject({ phase: 'connected', updatePending: false });
     service.dispose();
   });
+
+  it('does not send automatic severity while potentiometer control is active', async () => {
+    const bridge = new FakeWifiBridge();
+    bridge.responder = async url => url === buildStatusUrl()
+      ? ok({ ok: true, device: 'E-Bull', controlSource: 'potentiometer' })
+      : defaultResponse(url);
+    const service = new SeverityTransferService(bridge, async () => true, async () => undefined);
+    service.setSeverity({ left: 2, right: 3 });
+
+    await service.connect();
+    bridge.emit({ state: 'hotspotAvailable' });
+    await flushPromises();
+
+    expect(service.getState()).toMatchObject({ phase: 'connected', requiresAppControl: true });
+    expect(bridge.requests).toEqual([buildStatusUrl(), buildStatusUrl()]);
+    service.dispose();
+  });
 });
 
 describe('manual pump protocol', () => {
@@ -156,6 +186,7 @@ describe('manual pump protocol', () => {
 
     expect(bridge.requests).toEqual([
       buildStatusUrl(),
+      buildStatusUrl(),
       buildModeUrl('manual'),
       buildPumpUrl(65, 1),
     ]);
@@ -172,6 +203,7 @@ describe('manual pump protocol', () => {
       ? ok({
         ok: true,
         mode: 'manual',
+        controlSource: 'app',
         requestedPressure: 50,
         lastCommandId: 1,
         pumpState: 'on',
@@ -204,8 +236,9 @@ describe('manual pump protocol', () => {
     pump.resume();
     await flushPromises();
 
-    expect(bridge.requests.slice(-2)).toEqual([
+    expect(bridge.requests.slice(-3)).toEqual([
       buildModeUrl('automatic'),
+      buildStatusUrl(),
       buildModeUrl('manual'),
     ]);
     expect(pump.getState()).toMatchObject({
@@ -217,6 +250,58 @@ describe('manual pump protocol', () => {
 
     await pump.applyPressure(60);
     expect(bridge.requests.at(-1)).toBe(buildPumpUrl(60, 2));
+
+    pump.dispose();
+    await connection.disconnect();
+  });
+
+  it('blocks manual pump commands while potentiometer control is active', async () => {
+    const bridge = new FakeWifiBridge();
+    bridge.responder = async url => url === buildStatusUrl()
+      ? ok({ ok: true, device: 'E-Bull', controlSource: 'potentiometer' })
+      : defaultResponse(url);
+    const connection = new EBullConnectionService(bridge, async () => true, async () => undefined);
+    const pump = new ManualPumpService(connection);
+    await pump.connect();
+    bridge.emit({ state: 'hotspotAvailable' });
+    await flushPromises();
+
+    expect(pump.getState()).toMatchObject({ manualModeReady: false, requiresAppControl: true });
+    await pump.applyPressure(50);
+    expect(bridge.requests).toEqual([buildStatusUrl(), buildStatusUrl()]);
+    expect(pump.getState().pumpState).toBe('unknown');
+
+    pump.dispose();
+    await connection.disconnect();
+  });
+
+  it('switches to app control before activating manual pump commands', async () => {
+    let activeSource: 'potentiometer' | 'app' = 'potentiometer';
+    const bridge = new FakeWifiBridge();
+    bridge.responder = async url => {
+      if (url === buildStatusUrl()) {
+        return ok({ ok: true, device: 'E-Bull', controlSource: activeSource });
+      }
+      if (url === buildModeUrl('app')) {
+        activeSource = 'app';
+        return defaultResponse(url);
+      }
+      return defaultResponse(url);
+    };
+    const connection = new EBullConnectionService(bridge, async () => true, async () => undefined);
+    const pump = new ManualPumpService(connection);
+    await pump.connect();
+    bridge.emit({ state: 'hotspotAvailable' });
+    await flushPromises();
+    expect(pump.getState()).toMatchObject({ requiresAppControl: true, manualModeReady: false });
+
+    await pump.enableAppControl();
+    expect(pump.getState()).toMatchObject({ manualModeReady: true, pumpState: 'off' });
+    await pump.applyPressure(50);
+
+    expect(bridge.requests).toContain(buildModeUrl('app'));
+    expect(bridge.requests).toContain(buildModeUrl('manual'));
+    expect(bridge.requests).toContain(buildPumpUrl(50, 1));
 
     pump.dispose();
     await connection.disconnect();
@@ -254,6 +339,35 @@ describe('manual pump protocol', () => {
     expect(bridge.requests.slice(-2)).toEqual([buildPumpUrl(50, 1), buildPumpUrl(0, 2)]);
     expect(pump.getState()).toMatchObject({ pumpState: 'off', appliedPressure: 0, commandPending: false });
     pump.dispose();
+    await connection.disconnect();
+  });
+});
+
+describe('pump control source selection', () => {
+  it('requires a verified connection and confirms the edge-device source before updating it', async () => {
+    let activeSource: 'potentiometer' | 'app' = 'potentiometer';
+    const bridge = new FakeWifiBridge();
+    bridge.responder = async url => {
+      if (url === buildStatusUrl()) {
+        return ok({ ok: true, device: 'E-Bull', controlSource: activeSource });
+      }
+      if (url === buildModeUrl('app') || url === buildModeUrl('potentiometer')) {
+        activeSource = url === buildModeUrl('app') ? 'app' : 'potentiometer';
+        return ok({ ok: true, mode: activeSource === 'app' ? 'automatic' : 'potentiometer', controlSource: activeSource });
+      }
+      return defaultResponse(url);
+    };
+    const connection = new EBullConnectionService(bridge, async () => true, async () => undefined);
+    const modes = new PumpControlModeService(connection);
+
+    await expect(modes.selectSource('app')).rejects.toThrow('not connected');
+    await connection.connect();
+    bridge.emit({ state: 'hotspotAvailable' });
+    await flushPromises();
+    expect(await modes.getSource()).toBe('potentiometer');
+    await modes.selectSource('app');
+    expect(await modes.getSource()).toBe('app');
+
     await connection.disconnect();
   });
 });

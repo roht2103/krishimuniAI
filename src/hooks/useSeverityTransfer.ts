@@ -33,5 +33,6 @@ export const useSeverityTransfer = ({ left, right }: SeverityPair) => {
     state,
     connect: useCallback(() => service.connect(), [service]),
     disconnect: useCallback(() => service.disconnect(), [service]),
+    enableAppControl: useCallback(() => service.enableAppControl(), [service]),
   };
 };

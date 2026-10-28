@@ -25,6 +25,8 @@ export type SeverityPair = Readonly<{
 }>;
 
 export type EBullOperatingMode = 'automatic' | 'manual';
+export type PumpControlSource = 'potentiometer' | 'app';
+export type EBullModeRequest = EBullOperatingMode | PumpControlSource;
 
 export const isValidPumpPressure = (pressure: number): boolean =>
   Number.isInteger(pressure)
@@ -71,7 +73,7 @@ const buildNodeMcuUrl = (endpoint: string): string =>
 
 export const buildStatusUrl = (): string => buildNodeMcuUrl(NODE_MCU_CONFIG.statusEndpoint);
 
-export const buildModeUrl = (mode: EBullOperatingMode): string =>
+export const buildModeUrl = (mode: EBullModeRequest): string =>
   `${buildNodeMcuUrl(NODE_MCU_CONFIG.modeEndpoint)}?value=${encodeURIComponent(mode)}`;
 
 export const buildPumpUrl = (pressure: number, commandId: number): string => {

@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   ActivityIndicator,
   LayoutChangeEvent,
   PanResponder,
@@ -36,7 +37,17 @@ const connectionMessage = (phase: EBullConnectionPhase, manualModeReady: boolean
 export const ManualPumpControlScreen = () => {
   const { t } = useLanguage();
   const [selectedPressure, setSelectedPressure] = useState(0);
-  const { state, connect, disconnect, applyPressure, stopPump } = useManualPumpControl();
+  const { state, connect, disconnect, enableAppControl, applyPressure, stopPump } = useManualPumpControl();
+  const requestAppControl = useCallback(() => {
+    Alert.alert(t('appControlRequiredTitle'), t('appControlRequiredMessage'), [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('switchToAppControl'), onPress: () => { void enableAppControl(); } },
+    ]);
+  }, [enableAppControl, t]);
+  useEffect(() => {
+    if (!state.requiresAppControl) return;
+    requestAppControl();
+  }, [requestAppControl, state.requiresAppControl]);
   useEffect(() => {
     if (state.manualModeReady) {
       setSelectedPressure(state.appliedPressure ?? 0);
@@ -90,8 +101,16 @@ export const ManualPumpControlScreen = () => {
       ? `${statusTime} ${t('controllerOutputOn')}`
       : statusTime);
 
-  const connectionAction = state.manualModeReady ? disconnect : connect;
-  const connectionActionText = state.manualModeReady ? t('disconnect') : t('connectToEbull');
+  const connectionAction = state.manualModeReady
+    ? disconnect
+    : state.requiresAppControl
+      ? requestAppControl
+      : connect;
+  const connectionActionText = state.manualModeReady
+    ? t('disconnect')
+    : state.requiresAppControl
+      ? t('switchToAppControl')
+      : t('connectToEbull');
 
   return (
     <SafeAreaView style={styles.safeArea}>

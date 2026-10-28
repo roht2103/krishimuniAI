@@ -6,20 +6,20 @@
 // -----------------------------------------------------------------------------
 // E-Bull NodeMCU firmware
 //
-// Automatic mode:
+// App control, automatic mode:
 //   GET /severity?left=<0-4>&right=<0-4>
-// Manual mode:
+// App control, manual mode:
 //   GET /pump?pressure=<0-100>&commandId=<positive integer>
 //   The requested level remains active until another pump command, a mode
 //   change, or a controller restart.
 // Mode selection:
-//   GET /mode?value=automatic|manual
+//   GET /mode?value=potentiometer|app
+//   GET /mode?value=automatic|manual (requires app control to be selected)
 // Status:
 //   GET /status
 //
-// Only the endpoint matching the selected operating mode is accepted. Each
-// mode transition drives the DAC to zero first, so no old automatic or manual
-// request can silently turn the pump on in the new mode.
+// Only the active control source can change the DAC. Mode transitions zero
+// output before handing control to another source.
 // -----------------------------------------------------------------------------
 
 // MCP4725 ---------------------------------------------------------------------
@@ -33,6 +33,7 @@ constexpr float DAC_REFERENCE_VOLTAGE = 5.0F;
 // over the same verified DAC range; it is not measured pump pressure.
 constexpr float MANUAL_DAC_MIN_VOLTAGE = 0.0F;
 constexpr float MANUAL_DAC_MAX_VOLTAGE = DAC_REFERENCE_VOLTAGE;
+constexpr unsigned long POTENTIOMETER_SAMPLE_INTERVAL_MS = 40UL;
 
 // ESP8266 access point ---------------------------------------------------------
 constexpr char WIFI_SSID[] = "E-Bull-Control";
@@ -46,19 +47,31 @@ enum class OperatingMode : uint8_t {
   MANUAL,
 };
 
+enum class ControlSource : uint8_t {
+  POTENTIOMETER,
+  APP,
+};
+
 Adafruit_MCP4725 dac;
 ESP8266WebServer server(80);
 
 OperatingMode operatingMode = OperatingMode::AUTOMATIC;
+ControlSource controlSource = ControlSource::POTENTIOMETER;
 uint8_t currentLeftSeverity = 0;
 uint8_t currentRightSeverity = 0;
 uint8_t currentAppliedSeverity = 0;
 uint8_t currentManualPressure = 0;
 uint32_t lastManualCommandId = 0;
 uint16_t currentDacValue = 0;
+unsigned long lastPotentiometerSampleAt = 0;
 
 const char *modeName() {
+  if (controlSource == ControlSource::POTENTIOMETER) return "potentiometer";
   return operatingMode == OperatingMode::AUTOMATIC ? "automatic" : "manual";
+}
+
+const char *controlSourceName() {
+  return controlSource == ControlSource::POTENTIOMETER ? "potentiometer" : "app";
 }
 
 bool isPumpCommandedOn() {
@@ -179,7 +192,28 @@ void applyManualPressure(const uint8_t pressure, const uint32_t commandId) {
   Serial.println(F("============================================="));
 }
 
+void clearAppControllerState() {
+  currentLeftSeverity = 0;
+  currentRightSeverity = 0;
+  currentAppliedSeverity = 0;
+  lastManualCommandId = 0;
+}
+
+void selectControlSource(const ControlSource requestedSource) {
+  if (controlSource == requestedSource) return;
+
+  stopControllerOutput();
+  clearAppControllerState();
+  controlSource = requestedSource;
+
+  Serial.print(F("E-Bull control source switched to "));
+  Serial.print(controlSourceName());
+  Serial.println(F("; controller output set to 0 V."));
+}
+
 void switchMode(const OperatingMode requestedMode) {
+  if (controlSource != ControlSource::APP) return;
+
   if (operatingMode == requestedMode) {
     Serial.print(F("E-Bull mode confirmed as "));
     Serial.print(modeName());
@@ -187,15 +221,8 @@ void switchMode(const OperatingMode requestedMode) {
     return;
   }
 
-  // Every transition begins safe. A fresh endpoint request is required to
-  // apply an automatic severity or manual pressure afterwards.
   stopControllerOutput();
-  currentLeftSeverity = 0;
-  currentRightSeverity = 0;
-  currentAppliedSeverity = 0;
-  // A newly selected mode starts a fresh command sequence. This lets the
-  // Android app safely restart its command counter after reconnecting.
-  lastManualCommandId = 0;
+  clearAppControllerState();
   operatingMode = requestedMode;
 
   Serial.print(F("E-Bull mode switched to "));
@@ -206,6 +233,8 @@ void switchMode(const OperatingMode requestedMode) {
 String controllerStateFields() {
   String response = F("\"mode\":\"");
   response += modeName();
+  response += F("\",\"controlSource\":\"");
+  response += controlSourceName();
   response += F("\",\"left\":");
   response += currentLeftSeverity;
   response += F(",\"right\":");
@@ -270,6 +299,8 @@ void sendJson(const int statusCode, const String &body) {
 void sendError(const int statusCode, const __FlashStringHelper *message) {
   String response = F("{\"ok\":false,\"success\":false,\"mode\":\"");
   response += modeName();
+  response += F("\",\"controlSource\":\"");
+  response += controlSourceName();
   response += F("\",\"error\":\"");
   response += message;
   response += F("\"}");
@@ -278,6 +309,8 @@ void sendError(const int statusCode, const __FlashStringHelper *message) {
 
 void handleRoot() {
   String response = F("{\"name\":\"E-Bull\",\"endpoints\":[\"/status\",\"/mode\",\"/severity\",\"/pump\"],");
+  response += F("\"controlSources\":[\"potentiometer\",\"app\"],");
+  response += F("\"modeRequest\":\"GET /mode?value=potentiometer|app|automatic|manual\",");
   response += F("\"automaticRequest\":\"GET /severity?left=0-4&right=0-4\",");
   response += F("\"manualRequest\":\"GET /pump?pressure=0-100&commandId=<positive integer>\"}");
   sendJson(200, response);
@@ -294,19 +327,31 @@ void handleMode() {
   }
 
   const String requestedValue = server.arg("value");
-  if (requestedValue == F("automatic")) {
+  if (requestedValue == F("potentiometer")) {
+    selectControlSource(ControlSource::POTENTIOMETER);
+  } else if (requestedValue == F("app")) {
+    selectControlSource(ControlSource::APP);
+  } else if (requestedValue == F("automatic")) {
+    if (controlSource != ControlSource::APP) {
+      sendError(409, F("Select app control before selecting automatic mode."));
+      return;
+    }
     switchMode(OperatingMode::AUTOMATIC);
   } else if (requestedValue == F("manual")) {
+    if (controlSource != ControlSource::APP) {
+      sendError(409, F("Select app control before selecting manual mode."));
+      return;
+    }
     switchMode(OperatingMode::MANUAL);
   } else {
-    sendError(400, F("Mode must be automatic or manual."));
+    sendError(400, F("Mode must be potentiometer, app, automatic, or manual."));
     return;
   }
   sendJson(200, modeResponse());
 }
 
 void handleSeverity() {
-  if (operatingMode != OperatingMode::AUTOMATIC) {
+  if (controlSource != ControlSource::APP || operatingMode != OperatingMode::AUTOMATIC) {
     sendError(409, F("Severity commands require automatic mode."));
     return;
   }
@@ -330,7 +375,7 @@ void handleSeverity() {
 }
 
 void handlePump() {
-  if (operatingMode != OperatingMode::MANUAL) {
+  if (controlSource != ControlSource::APP || operatingMode != OperatingMode::MANUAL) {
     sendError(409, F("Pump commands require manual mode."));
     return;
   }
@@ -363,6 +408,25 @@ void handlePump() {
 
 void handleNotFound() {
   sendError(404, F("Endpoint not found."));
+}
+
+void updatePotentiometerControl() {
+  if (controlSource != ControlSource::POTENTIOMETER) return;
+
+  const unsigned long now = millis();
+  if (now - lastPotentiometerSampleAt < POTENTIOMETER_SAMPLE_INTERVAL_MS) return;
+  lastPotentiometerSampleAt = now;
+
+  // NodeMCU A0 inputs are typically limited to 0-1.0 V; verify the exact
+  // board's input range and use a divider if the potentiometer can exceed it.
+  const uint32_t rawValue = static_cast<uint32_t>(analogRead(A0));
+  currentManualPressure = static_cast<uint8_t>((rawValue * 100UL + 511UL) / 1023UL);
+  const uint16_t targetDacValue = static_cast<uint16_t>(
+      (rawValue * DAC_MAX + 511UL) / 1023UL);
+  if (targetDacValue == currentDacValue) return;
+
+  currentDacValue = targetDacValue;
+  dac.setVoltage(currentDacValue, false);
 }
 
 void setup() {
@@ -402,10 +466,13 @@ void setup() {
   Serial.println(WIFI_SSID);
   Serial.print(F("IP: "));
   Serial.println(WiFi.softAPIP());
-  Serial.println(F("Automatic: GET /mode?value=automatic then /severity?left=<0-4>&right=<0-4>"));
-  Serial.println(F("Manual: GET /mode?value=manual then /pump?pressure=<0-100>&commandId=<id>"));
+  Serial.println(F("Potentiometer: active by default; connect to A0 using a safe board-appropriate voltage range."));
+  Serial.println(F("App control: first select GET /mode?value=app."));
+  Serial.println(F("Automatic: then GET /mode?value=automatic and /severity?left=<0-4>&right=<0-4>"));
+  Serial.println(F("Manual: then GET /mode?value=manual and /pump?pressure=<0-100>&commandId=<id>"));
 }
 
 void loop() {
   server.handleClient();
+  updatePotentiometerControl();
 }

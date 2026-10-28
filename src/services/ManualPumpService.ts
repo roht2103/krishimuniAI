@@ -10,6 +10,7 @@ import {
   EBullConnectionState,
   getEBullConnectionService,
 } from './EBullConnectionService';
+import { PumpControlModeService } from './PumpControlModeService';
 import { NativeSeverityResponse } from './NodeMcuWifiBridge';
 import { isAcknowledgedResponse } from './SeverityTransferService';
 
@@ -25,6 +26,7 @@ export interface ManualPumpState {
   /** Undefined for mode setup; 0 specifically means an in-flight Stop. */
   pendingPressure?: number;
   error?: string;
+  requiresAppControl?: boolean;
 }
 
 type StateListener = (state: ManualPumpState) => void;
@@ -40,6 +42,7 @@ interface PumpResponse {
   ok?: unknown;
   success?: unknown;
   mode?: unknown;
+  controlSource?: unknown;
   requestedPressure?: unknown;
   pumpState?: unknown;
   stateKnown?: unknown;
@@ -57,7 +60,7 @@ const parsePumpResponse = (
   try {
     const body = JSON.parse(response.body) as PumpResponse;
     const accepted = body.ok === true || body.success === true;
-    if (!accepted || body.mode !== 'manual' || body.stateKnown !== true
+    if (!accepted || body.mode !== 'manual' || body.controlSource !== 'app' || body.stateKnown !== true
       || body.requestedPressure !== expectedPressure || body.commandId !== expectedCommandId) {
       return undefined;
     }
@@ -88,6 +91,7 @@ const parseModeState = (
     }
     if (!(body.ok === true || body.success === true)
       || body.mode !== mode
+      || body.controlSource !== 'app'
       || body.stateKnown !== true
       || typeof pressure !== 'number'
       || !isValidPumpPressure(pressure)
@@ -113,6 +117,7 @@ const parseModeState = (
 export class ManualPumpService {
   private readonly listeners = new Set<StateListener>();
   private readonly connection: EBullConnectionService;
+  private readonly controlMode: PumpControlModeService;
   private readonly removeConnectionListener: () => void;
   private state: ManualPumpState = initialState;
   private active = false;
@@ -121,6 +126,7 @@ export class ManualPumpService {
 
   constructor(connection: EBullConnectionService = getEBullConnectionService()) {
     this.connection = connection;
+    this.controlMode = new PumpControlModeService(connection);
     this.removeConnectionListener = connection.subscribe(this.onConnectionState);
   }
 
@@ -141,6 +147,23 @@ export class ManualPumpService {
   resume = (): void => {
     this.active = true;
     if (this.connection.getState().phase === 'connected') this.activateManualMode(true);
+  };
+
+  enableAppControl = async (): Promise<void> => {
+    if (!this.active || this.connection.getState().phase !== 'connected') return;
+    try {
+      await this.controlMode.selectSource('app');
+      await this.activateManualMode(true);
+    } catch (error) {
+      console.warn('Could not select E-Bull app control.', error);
+      this.setState({
+        ...this.state,
+        manualModeReady: false,
+        commandPending: false,
+        requiresAppControl: true,
+        error: error instanceof Error ? error.message : 'Could not select app control.',
+      });
+    }
   };
 
   disconnect = async (): Promise<void> => {
@@ -191,6 +214,7 @@ export class ManualPumpService {
       commandPending: false,
       pendingPressure: undefined,
       pumpState: mayBeRunning ? 'unknown' : this.state.pumpState,
+      requiresAppControl: false,
       error: mayBeRunning ? 'Connection lost. The physical pump state cannot be confirmed.' : undefined,
     });
   };
@@ -209,6 +233,21 @@ export class ManualPumpService {
       error: undefined,
     });
     try {
+      const source = await this.controlMode.getSource();
+      if (source !== 'app') {
+        this.setState({
+          ...this.state,
+          connectionPhase: 'connected',
+          manualModeReady: false,
+          commandPending: false,
+          pendingPressure: undefined,
+          pumpState: 'unknown',
+          requiresAppControl: true,
+          error: undefined,
+        });
+        return;
+      }
+
       const response = await this.connection.sendRequest(buildModeUrl('manual'));
       const modeState = parseModeState(response, 'manual');
       if (modeState == null) throw new Error('E-Bull did not report a valid manual controller state.');
@@ -223,6 +262,7 @@ export class ManualPumpService {
         lastUpdatedAt: Date.now(),
         commandPending: false,
         pendingPressure: undefined,
+        requiresAppControl: false,
       });
     } catch (error) {
       console.warn('Could not activate E-Bull manual mode.', error);
@@ -233,6 +273,7 @@ export class ManualPumpService {
         commandPending: false,
         pendingPressure: undefined,
         pumpState: 'unknown',
+        requiresAppControl: false,
         error: 'E-Bull did not confirm manual mode. Reconnect before controlling the pump.',
       });
     } finally {

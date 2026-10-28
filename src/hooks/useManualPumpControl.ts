@@ -16,6 +16,7 @@ export const useManualPumpControl = () => {
     state,
     connect: useCallback(() => service.connect(), [service]),
     disconnect: useCallback(() => service.disconnect(), [service]),
+    enableAppControl: useCallback(() => service.enableAppControl(), [service]),
     applyPressure: useCallback((pressure: number) => service.applyPressure(pressure), [service]),
     stopPump: useCallback(() => service.stopPump(), [service]),
   };

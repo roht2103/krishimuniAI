@@ -13,6 +13,7 @@ import {
   getEBullConnectionService,
 } from './EBullConnectionService';
 import { NativeSeverityResponse, NodeMcuWifiBridge } from './NodeMcuWifiBridge';
+import { PumpControlModeService } from './PumpControlModeService';
 
 export type { EBullConnectionPhase } from './EBullConnectionService';
 
@@ -21,6 +22,7 @@ export interface SeverityTransferState {
   lastUpdatedAt?: number;
   lastSent?: SeverityPair;
   updatePending?: boolean;
+  requiresAppControl?: boolean;
 }
 
 type StateListener = (state: SeverityTransferState) => void;
@@ -48,8 +50,15 @@ export const isAcknowledgedResponse = ({ statusCode, body }: NativeSeverityRespo
 
 const responseSetsAutomaticMode = (body: string): boolean => {
   try {
-    const parsed = JSON.parse(body) as { ok?: unknown; success?: unknown; mode?: unknown };
-    return (parsed.ok === true || parsed.success === true) && parsed.mode === 'automatic';
+    const parsed = JSON.parse(body) as {
+      ok?: unknown;
+      success?: unknown;
+      mode?: unknown;
+      controlSource?: unknown;
+    };
+    return (parsed.ok === true || parsed.success === true)
+      && parsed.mode === 'automatic'
+      && parsed.controlSource === 'app';
   } catch {
     return false;
   }
@@ -63,6 +72,7 @@ export class SeverityTransferService {
   private readonly listeners = new Set<StateListener>();
   private readonly removeConnectionListener: () => void;
   private readonly connection: EBullConnectionService;
+  private readonly controlMode: PumpControlModeService;
   private state: SeverityTransferState = initialState;
   private latestSeverity: SeverityPair = { left: 0, right: 0 };
   private lastSentKey?: string;
@@ -80,6 +90,7 @@ export class SeverityTransferService {
     this.connection = wifiBridge == null
       ? getEBullConnectionService()
       : new EBullConnectionService(wifiBridge, permissionRequester, wifiSettingsOpener);
+    this.controlMode = new PumpControlModeService(this.connection);
     this.removeConnectionListener = this.connection.subscribe(this.onConnectionState);
   }
 
@@ -133,6 +144,17 @@ export class SeverityTransferService {
     });
   };
 
+  enableAppControl = async (): Promise<void> => {
+    if (!this.active || this.connection.getState().phase !== 'connected') return;
+    try {
+      await this.controlMode.selectSource('app');
+      await this.activateAutomaticMode();
+    } catch (error) {
+      console.warn('Could not select E-Bull app control.', error);
+      this.setState({ ...this.state, requiresAppControl: true, updatePending: false });
+    }
+  };
+
   disconnect = async (): Promise<void> => {
     this.active = false;
     this.sending = false;
@@ -176,8 +198,18 @@ export class SeverityTransferService {
     if (!this.active || this.automaticModeReady || this.modeRequestPending) return;
 
     this.modeRequestPending = true;
-    this.setState({ phase: 'verifying' });
+    this.setState({ phase: 'verifying', requiresAppControl: false });
     try {
+      const source = await this.controlMode.getSource();
+      if (source !== 'app') {
+        this.setState({
+          phase: 'connected',
+          updatePending: false,
+          requiresAppControl: true,
+        });
+        return;
+      }
+
       const response = await this.connection.sendRequest(buildModeUrl('automatic'));
       if (!isAcknowledgedResponse(response) || !responseSetsAutomaticMode(response.body)) {
         throw new Error('E-Bull did not acknowledge automatic mode.');
@@ -215,7 +247,7 @@ export class SeverityTransferService {
     this.sending = true;
     try {
       const response = await this.connection.sendRequest(buildSeverityUrl(pair));
-      if (!isAcknowledgedResponse(response)) {
+      if (!isAcknowledgedResponse(response) || !responseSetsAutomaticMode(response.body)) {
         throw new Error('E-Bull did not acknowledge the severity update.');
       }
       if (!this.active || !this.automaticModeReady) return;
@@ -226,6 +258,7 @@ export class SeverityTransferService {
         lastUpdatedAt: Date.now(),
         lastSent: pair,
         updatePending: false,
+        requiresAppControl: false,
       });
     } catch (error) {
       if (!this.active) return;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, SafeAreaView, Alert, TouchableOpacity, Text } from 'react-native';
 import { usePhotoOutput } from 'react-native-vision-camera';
 import { useNavigation } from '@react-navigation/native';
@@ -63,7 +63,25 @@ export const LiveDetectionScreen = ({ route }: any) => {
     state: ebullConnection,
     connect: connectToEbull,
     disconnect: disconnectFromEbull,
+    enableAppControl,
   } = useSeverityTransfer(ebullSeverity);
+
+  const appControlPromptedRef = useRef(false);
+  const requestAppControl = useCallback(() => {
+    Alert.alert(t('appControlRequiredTitle'), t('appControlRequiredMessage'), [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('switchToAppControl'), onPress: () => { void enableAppControl(); } },
+    ]);
+  }, [enableAppControl, t]);
+
+  useEffect(() => {
+    if (ebullConnection.requiresAppControl && !appControlPromptedRef.current) {
+      appControlPromptedRef.current = true;
+      requestAppControl();
+    } else if (!ebullConnection.requiresAppControl) {
+      appControlPromptedRef.current = false;
+    }
+  }, [ebullConnection.requiresAppControl, requestAppControl]);
 
   useEffect(() => {
     checkPermission();
@@ -190,6 +208,7 @@ export const LiveDetectionScreen = ({ route }: any) => {
           state={ebullConnection}
           onConnect={connectToEbull}
           onDisconnect={disconnectFromEbull}
+          onEnableAppControl={requestAppControl}
         />
 
         <ControlBar
